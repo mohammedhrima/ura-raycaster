@@ -107,6 +107,26 @@ fn checks() i32:
     test::check("the doorway lets you through", keep.y > 5.0)
     run(&keep, 5.0)
     test::check("it closes behind you", doorAtCell(&keep, 2, 4).open == 0.0)
+
+    // standing just past the doorway, your shoulder still in it
+    stand(&keep, 2.5, 3.5, 1)
+    operate(&keep)
+    run(&keep, 0.8)
+    stand(&keep, 2.5, 5.12, 1)
+    run(&keep, 6.0)
+    test::check("a door does not shut on your shoulder", doorAtCell(&keep, 2, 4).open == 1.0)
+    keep.goFwd = True
+    run(&keep, 0.5)
+    keep.goFwd = False
+    test::check("and you walk on", keep.y > 6.0)
+    run(&keep, 6.0)
+
+    // caught in a shut door anyway: stepping away still works
+    stand(&keep, 2.5, 5.12, 1)
+    keep.goFwd = True
+    run(&keep, 0.5)
+    keep.goFwd = False
+    test::check("a shut door never holds you", keep.y > 6.0)
     stand(&keep, 24.5, 18.5, 0)
     operate(&keep)
     test::same("the gold door wants the key", keep.note, "YOU NEED THE GOLD KEY")

@@ -322,6 +322,39 @@ fn roomAt(game &Game, x f64, y f64) bool:
             return False
     return True
 
+// how much of the body sits inside walls and shut doors
+fn buried(game &Game, x f64, y f64) f64:
+    r f64 = config::RADIUS
+    area f64 = 0.0
+    for cy in Range::new((y - r) as i32, (y + r) as i32 + 1):
+        for cx in Range::new((x - r) as i32, (x + r) as i32 + 1):
+            if not blocked(&game, cx, cy):
+                continue
+
+            lo f64 = x - r
+            if lo < cx as f64:
+                lo = cx as f64
+            hi f64 = x + r
+            if hi > (cx + 1) as f64:
+                hi = (cx + 1) as f64
+
+            top f64 = y - r
+            if top < cy as f64:
+                top = cy as f64
+            low f64 = y + r
+            if low > (cy + 1) as f64:
+                low = (cy + 1) as f64
+
+            area += (hi - lo) * (low - top)
+    return area
+
+// a step the player may take: into free room, or, when caught in a wall
+// or a shut door, any step that frees more of the body
+fn canStep(game &Game, x f64, y f64) bool:
+    if roomAt(&game, x, y):
+        return True
+    return buried(&game, x, y) < buried(&game, game.x, game.y)
+
 fn walk(game &Game, dt f64):
     ahead f64 = 0.0
     if game.goFwd:
@@ -357,9 +390,9 @@ fn walk(game &Game, dt f64):
     step f64 = speed * dt / size
     nx f64 = game.x + mx * step
     ny f64 = game.y + my * step
-    if roomAt(&game, nx, game.y):
+    if canStep(&game, nx, game.y):
         game.x = nx
-    if roomAt(&game, game.x, ny):
+    if canStep(&game, game.x, ny):
         game.y = ny
 
 // where a point sits in front of the player: across (x) and depth (y)
@@ -372,8 +405,16 @@ fn viewDepth(game &Game, x f64, y f64) f64:
     return inv * (-game.py * (x - game.x) + game.px * (y - game.y))
 
 // someone stands in the cell: the player or a guard on its way through
+// the player's whole body, not just its middle, is in a cell
+fn playerIn(game &Game, x i32, y i32) bool:
+    r f64 = config::RADIUS
+    across bool = (game.x - r) as i32 <= x and x <= (game.x + r) as i32
+    along bool = (game.y - r) as i32 <= y and y <= (game.y + r) as i32
+    return across and along
+
+// a door may not shut on anyone standing in it
 fn occupied(game &Game, x i32, y i32) bool:
-    if (game.x as i32) == x and (game.y as i32) == y:
+    if playerIn(&game, x, y):
         return True
     for i in Range::new(0, game.things.size):
         t Thing = game.things[i]
