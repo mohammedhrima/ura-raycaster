@@ -1,11 +1,13 @@
 # Iron Keep
 
+![Iron Keep](assets/screenshot.png)
+
 A first-person shooter in the classic raycaster style, written in Ura. You
 break out of a keep, floor by floor: open doors, find the gold key, push
 secret walls, shoot your way past guards and officers, and hit the exit switch.
 
 Every wall, sprite, weapon and the face in the status bar is drawn from code:
-there are no image files.
+the game loads no image files.
 
 ## Run
 
