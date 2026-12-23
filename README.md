@@ -1,6 +1,10 @@
 # Iron Keep
 
-![Iron Keep](assets/screenshot.png)
+![Iron Keep, played on autopilot](assets/gameplay.gif)
+
+<video src="assets/gameplay.mp4" controls muted width="100%"></video>
+
+The whole of floor 1, from the title screen to the tally: [assets/gameplay.mp4](assets/gameplay.mp4)
 
 A first-person shooter in the classic raycaster style, written in Ura. You
 break out of a keep, floor by floor: open doors, find the gold key, push
@@ -67,6 +71,17 @@ ura tests/_.ura -o check
 41 checks on the rules: doors, the gold key, guards waking and shooting,
 kills and drops, pickups, the secret wall, the exit, lives and game over.
 `SHOTS=/some/dir ./check` also saves screenshots as PPM files.
+
+## Video
+
+`tools/film.ura` plays floor 1 on autopilot. It holds the same keys a player would and lets the game's own rules play out, then writes every frame as raw RGB:
+
+```
+ura tools/film.ura -O2 -o film
+./film | ffmpeg -f rawvideo -pix_fmt rgb24 -s 960x600 -r 30 -i - -pix_fmt yuv420p run.mp4
+```
+
+`DRY=1 ./film` plays the same run without painting it, in a fraction of a second, so you can check the route first.
 
 ## Layout
 

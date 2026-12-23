@@ -1,0 +1,308 @@
+use "@/core"
+use "@/cstd"
+use "@/graphics"
+
+use "../src/config"
+use "../src/font"
+use "../src/level"
+use "../src/art"
+use "../src/game"
+use "../src/render"
+use "../src/hud"
+
+// films a run through floor 1: an autopilot holds the same keys a player
+// would, the game's own rules play it out, and every frame goes to stdout
+// as raw RGB, 960x600, 30 a second:
+//
+//   ura tools/film.ura -O2 -o film
+//   ./film | ffmpeg -f rawvideo -pix_fmt rgb24 -s 960x600 -r 30 -i - run.mp4
+
+struct Film:
+    view Array<Color>
+    zbuf Array<f64>
+    pixels Array<Color>
+    data String
+    head i32
+    art Art
+    frames i32
+    dry bool
+    down bool
+
+fn setup(film &Film):
+    // DRY=1 plays the run without painting, to check the route quickly
+    match env::get("DRY"):
+        case some(v):
+            film.dry = True
+        case none():
+            film.dry = False
+
+    film.view.resize(config::VIEW_W * config::VIEW_H)
+    film.zbuf.resize(config::VIEW_W)
+    film.pixels.resize(config::WIDTH * config::HEIGHT)
+    paintArt(&film.art)
+
+    film.head = 0
+    for i in Range::new(0, config::WIDTH * config::HEIGHT * 3):
+        film.data.push(' ')
+
+// one thirtieth of a second of play, painted and sent
+fn frame(film &Film, keep &Game):
+    update(&keep, 1.0 / 30.0)
+    film.frames += 1
+    if keep.state == State::DYING and not film.down:
+        io::err($"film: down at {film.frames / 30}s near {keep.x} {keep.y}")
+    film.down = keep.state == State::DYING
+    if film.dry:
+        return
+
+    paintView(&film.view, &film.zbuf, &keep, &film.art)
+    upscale(&film.pixels, &film.view)
+    paintHud(&film.pixels, &keep)
+
+    at i32 = film.head
+    for i in Range::new(0, film.pixels.size):
+        c Color = film.pixels[i]
+        film.data[at] = c.r as char
+        film.data[at + 1] = c.g as char
+        film.data[at + 2] = c.b as char
+        at += 3
+
+    // a blocking pipe takes the whole frame in one write
+    wrote i64 = cstd::write(1, film.data.data, film.data.size as u64)
+    if wrote != film.data.size as i64:
+        io::err("film: a frame did not fit the pipe")
+
+fn hold(film &Film, keep &Game, seconds f64):
+    for i in Range::new(0, (seconds * 30.0) as i32):
+        frame(&film, &keep)
+
+// how far to turn to face a point: right is positive
+fn bearing(keep &Game, x f64, y f64) f64:
+    vx f64 = x - keep.x
+    vy f64 = y - keep.y
+    return cstd::atan2(keep.dx * vy - keep.dy * vx, keep.dx * vx + keep.dy * vy)
+
+// hold the turn keys toward a point; the last sliver turns at once
+fn steer(keep &Game, x f64, y f64) f64:
+    a f64 = bearing(&keep, x, y)
+    keep.turnLeft = False
+    keep.turnRight = False
+    if cstd::fabs(a) < 0.07:
+        turn(&keep, a)
+        return 0.0
+    if a > 0.0:
+        keep.turnRight = True
+    else:
+        keep.turnLeft = True
+    return cstd::fabs(a)
+
+fn letGo(keep &Game):
+    keep.goFwd = False
+    keep.turnLeft = False
+    keep.turnRight = False
+    keep.firing = False
+
+fn faceTo(film &Film, keep &Game, x f64, y f64):
+    for i in Range::new(0, 120):
+        if steer(&keep, x, y) == 0.0:
+            break
+        frame(&film, &keep)
+    letGo(&keep)
+
+// face a door, let its hint show, open it and wait till it is wide open
+fn useDoor(film &Film, keep &Game, cx i32, cy i32):
+    faceTo(&film, &keep, cx as f64 + 0.5, cy as f64 + 0.5)
+    hold(&film, &keep, 0.4)
+    if useAhead(&keep) != 0:
+        act(&keep)
+    d i32 = doorIndex(&keep, cx, cy)
+    for i in Range::new(0, 60):
+        door Door = keep.doors[d]
+        if door.open >= 1.0:
+            break
+        frame(&film, &keep)
+
+// the nearest guard in sight, or -1
+fn target(keep &Game, reach f64) i32:
+    best i32 = -1
+    bestDist f64 = reach * reach
+    for i in Range::new(0, keep.things.size):
+        t Thing = keep.things[i]
+        if not standing(&t):
+            continue
+        dx f64 = t.x - keep.x
+        dy f64 = t.y - keep.y
+        dist f64 = dx * dx + dy * dy
+        if dist < bestDist:
+            if clearLine(&keep, keep.x, keep.y, t.x, t.y):
+                best = i
+                bestDist = dist
+    return best
+
+// shoot every guard in sight, until none has shown up for a while
+fn fight(film &Film, keep &Game, calm f64):
+    quiet f64 = 0.0
+    for i in Range::new(0, 900):
+        if keep.state != State::PLAY:
+            break
+        at i32 = target(&keep, 14.0)
+        if at < 0:
+            letGo(&keep)
+            quiet += 1.0 / 30.0
+            if quiet >= calm:
+                break
+            frame(&film, &keep)
+            continue
+        quiet = 0.0
+        hit Thing = keep.things[at]
+        aimed bool = steer(&keep, hit.x, hit.y) == 0.0
+        keep.firing = aimed
+        // only the knife left: close in
+        keep.goFwd = aimed and keep.weapon == 0
+        frame(&film, &keep)
+    letGo(&keep)
+
+fn goTo(film &Film, keep &Game, x f64, y f64):
+    arrived bool = False
+    for i in Range::new(0, 450):
+        dx f64 = x - keep.x
+        dy f64 = y - keep.y
+        if dx * dx + dy * dy < 0.0225:
+            arrived = True
+            break
+        // a guard in sight comes first
+        if target(&keep, 9.0) >= 0:
+            letGo(&keep)
+            fight(&film, &keep, 0.5)
+            continue
+        a f64 = steer(&keep, x, y)
+        keep.goFwd = a < 0.4
+        // a door shut in the way: open it, as a player would
+        if a < 0.4 and useAhead(&keep) == 1:
+            act(&keep)
+        frame(&film, &keep)
+    letGo(&keep)
+    if not arrived:
+        io::err($"film: never got to {x} {y}")
+
+// walk over the dropped clips in sight
+fn gather(film &Film, keep &Game, reach f64):
+    for tries in Range::new(0, 4):
+        best i32 = -1
+        bestDist f64 = reach * reach
+        for i in Range::new(0, keep.things.size):
+            t Thing = keep.things[i]
+            if t.kind != Kind::CLIP or not t.alive:
+                continue
+            dx f64 = t.x - keep.x
+            dy f64 = t.y - keep.y
+            dist f64 = dx * dx + dy * dy
+            if dist < bestDist:
+                if clearLine(&keep, keep.x, keep.y, t.x, t.y):
+                    best = i
+                    bestDist = dist
+        if best < 0:
+            return
+        t Thing = keep.things[best]
+        goTo(&film, &keep, t.x, t.y)
+
+fn shoot() i32:
+    film Film
+    setup(&film)
+    keep Game
+    keep.seed = 7
+    newGame(&keep)
+    keep.state = State::TITLE
+    hold(&film, &keep, 3.5)
+
+    // enter: the floor banner, then H for the key card
+    newGame(&keep)
+    hold(&film, &keep, 2.8)
+    keep.paused = True
+    hold(&film, &keep, 2.6)
+    keep.paused = False
+
+    // out of the cell and down the corridor, the map up for a while
+    goTo(&film, &keep, 2.5, 3.4)
+    useDoor(&film, &keep, 2, 4)
+    goTo(&film, &keep, 2.5, 5.5)
+    keep.showMap = True
+    goTo(&film, &keep, 8.5, 6.5)
+    keep.showMap = False
+
+    // ammo from the third cell first
+    goTo(&film, &keep, 10.5, 5.5)
+    useDoor(&film, &keep, 10, 4)
+    goTo(&film, &keep, 10.5, 2.5)
+    goTo(&film, &keep, 10.5, 5.5)
+    goTo(&film, &keep, 13.5, 6.5)
+
+    // the great hall and its guards
+    useDoor(&film, &keep, 14, 6)
+    fight(&film, &keep, 1.0)
+    goTo(&film, &keep, 15.5, 6.5)
+    fight(&film, &keep, 1.5)
+    gather(&film, &keep, 8.0)
+
+    // the gold key room, its officer and its secret wall
+    goTo(&film, &keep, 24.5, 3.5)
+    useDoor(&film, &keep, 25, 3)
+    fight(&film, &keep, 1.0)
+    goTo(&film, &keep, 26.5, 3.5)
+    fight(&film, &keep, 1.0)
+    gather(&film, &keep, 6.0)
+    goTo(&film, &keep, 30.5, 1.5)
+    goTo(&film, &keep, 26.5, 6.5)
+    goTo(&film, &keep, 28.5, 6.5)
+    faceTo(&film, &keep, 28.5, 8.0)
+    hold(&film, &keep, 0.3)
+    act(&keep)
+    hold(&film, &keep, 1.4)
+    goTo(&film, &keep, 28.5, 7.5)
+    goTo(&film, &keep, 27.5, 8.5)
+    goTo(&film, &keep, 27.5, 9.5)
+    goTo(&film, &keep, 28.5, 8.5)
+    goTo(&film, &keep, 29.5, 8.5)
+    goTo(&film, &keep, 29.5, 9.5)
+
+    // back through the hall to the south door
+    goTo(&film, &keep, 28.5, 7.5)
+    goTo(&film, &keep, 28.5, 6.5)
+    goTo(&film, &keep, 26.5, 3.5)
+    useDoor(&film, &keep, 25, 3)
+    goTo(&film, &keep, 24.5, 3.5)
+    goTo(&film, &keep, 19.5, 11.5)
+    useDoor(&film, &keep, 19, 12)
+    goTo(&film, &keep, 19.5, 13.5)
+    fight(&film, &keep, 1.5)
+    gather(&film, &keep, 8.0)
+
+    // the machine gun in the west room
+    goTo(&film, &keep, 15.5, 17.5)
+    useDoor(&film, &keep, 14, 17)
+    fight(&film, &keep, 1.0)
+    goTo(&film, &keep, 13.5, 17.5)
+    goTo(&film, &keep, 12.5, 14.5)
+    fight(&film, &keep, 2.0)
+    gather(&film, &keep, 8.0)
+    goTo(&film, &keep, 13.5, 17.5)
+    useDoor(&film, &keep, 14, 17)
+    goTo(&film, &keep, 15.5, 17.5)
+    fight(&film, &keep, 1.0)
+
+    // the gold door and the switch
+    goTo(&film, &keep, 24.5, 18.5)
+    useDoor(&film, &keep, 25, 18)
+    goTo(&film, &keep, 26.5, 18.5)
+    goTo(&film, &keep, 27.5, 17.5)
+    goTo(&film, &keep, 30.5, 17.5)
+    goTo(&film, &keep, 30.5, 18.5)
+    faceTo(&film, &keep, 31.5, 18.5)
+    hold(&film, &keep, 0.9)
+    act(&keep)
+    hold(&film, &keep, 4.5)
+
+    io::err($"film: {film.frames / 30}s, {film.frames} frames, {keep.kills}/{keep.killsTotal} kills, health {keep.health}, lives {keep.lives}")
+    return 0
+
+return shoot()
