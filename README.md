@@ -21,18 +21,27 @@ Needs libsdl2.
 
 ## Controls
 
-| keys | |
+Three keys are all you need:
+
+| key | |
 |---|---|
-| W S, up and down arrows | walk |
-| left and right arrows | turn |
+| arrows (or W S) | walk and turn |
+| SPACE | open a door, pull the switch, push a wall; with nothing in front, fire (hold it for the machine gun) |
+| H | pause and show every key |
+
+When something in front of you can be used, a hint like `SPACE  OPEN` shows above the status bar. Weapons switch by themselves: the machine gun when you pick it up, and your best gun again when a clip comes after the ammo ran out.
+
+The other keys are optional:
+
+| key | |
+|---|---|
 | A D, or ALT with the arrows | step aside |
 | SHIFT | run |
-| CTRL or F | fire (hold for the machine gun) |
-| SPACE or E | open a door, push a wall, pull the exit switch |
+| CTRL or F | fire |
+| E | use (also closes an open door) |
 | 1 2 3 | knife, pistol, machine gun |
 | TAB or M | map |
-| P | pause |
-| ESC | pause, then ESC again to quit |
+| P or ESC | pause; ESC again quits |
 
 ## What is in it
 

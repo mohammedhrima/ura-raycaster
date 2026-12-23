@@ -246,16 +246,62 @@ fn titleScreen(pixels &Array<Color>, game &Game):
     shadeBox(&pixels, 0, 0, config::WIDTH, config::BAR_Y, rgb(10, 4, 4), 0.72)
     centered(&pixels, "IRON KEEP", 86, 12, rgb(214, 40, 34))
     centered(&pixels, "BREAK OUT OF THE KEEP, FLOOR BY FLOOR", 196, 3, rgb(236, 220, 190))
-    left i32 = 250
-    y i32 = 256
-    shadowText(&pixels, "W S / ARROWS   WALK AND TURN", left, y, 2, rgb(200, 200, 210))
-    shadowText(&pixels, "A D / ALT      STEP ASIDE", left, y + 24, 2, rgb(200, 200, 210))
-    shadowText(&pixels, "CTRL / F       FIRE", left, y + 48, 2, rgb(200, 200, 210))
-    shadowText(&pixels, "SPACE / E      OPEN, PUSH, PULL", left, y + 72, 2, rgb(200, 200, 210))
-    shadowText(&pixels, "SHIFT          RUN      1 2 3  WEAPONS", left, y + 96, 2, rgb(200, 200, 210))
-    shadowText(&pixels, "TAB            MAP      P  PAUSE", left, y + 120, 2, rgb(200, 200, 210))
+
+    // three keys are all it takes; H shows the rest
+    left i32 = 240
+    gap i32 = 210
+    y i32 = 262
+    shadowText(&pixels, "ARROWS", left, y, 3, rgb(255, 220, 90))
+    shadowText(&pixels, "MOVE", left + gap, y, 3, rgb(220, 220, 230))
+    shadowText(&pixels, "SPACE", left, y + 40, 3, rgb(255, 220, 90))
+    shadowText(&pixels, "OPEN AND FIRE", left + gap, y + 40, 3, rgb(220, 220, 230))
+    shadowText(&pixels, "H", left, y + 80, 3, rgb(255, 220, 90))
+    shadowText(&pixels, "ALL THE KEYS", left + gap, y + 80, 3, rgb(220, 220, 230))
+
     if blink(&game):
         centered(&pixels, "PRESS ENTER", 440, 4, rgb(255, 220, 90))
+
+// the pause card: every key, for when one slips the mind
+fn keyCard(pixels &Array<Color>):
+    shadeBox(&pixels, 0, 0, config::WIDTH, config::BAR_Y, rgb(0, 0, 0), 0.72)
+    centered(&pixels, "PAUSED", 40, 6, rgb(240, 240, 240))
+
+    keys Array<String>
+    does Array<String>
+    keys.push("ARROWS / W S")
+    does.push("WALK AND TURN")
+    keys.push("SPACE")
+    does.push("OPEN, PUSH, FIRE")
+    keys.push("A D")
+    does.push("STEP ASIDE")
+    keys.push("SHIFT")
+    does.push("RUN")
+    keys.push("1 2 3")
+    does.push("KNIFE, PISTOL, MACHINE GUN")
+    keys.push("TAB / M")
+    does.push("MAP")
+    keys.push("H / P")
+    does.push("THIS CARD")
+
+    left i32 = 140
+    gap i32 = 280
+    y i32 = 120
+    for i in Range::new(0, keys.size):
+        shadowText(&pixels, keys[i], left, y + i * 40, 3, rgb(255, 220, 90))
+        shadowText(&pixels, does[i], left + gap, y + i * 40, 3, rgb(220, 220, 230))
+
+    centered(&pixels, "SPACE TO GO ON     ESC AGAIN TO QUIT", 430, 3, rgb(150, 170, 220))
+
+// what the space key would do, shown over the status bar
+fn hintLine(pixels &Array<Color>, game &Game):
+    words String = hint(&game)
+    if words.size == 0:
+        return
+    w i32 = textWidth(words, 3) + 40
+    x i32 = (config::WIDTH - w) / 2
+    y i32 = config::BAR_Y - 56
+    shadeBox(&pixels, x, y, w, 38, rgb(0, 0, 0), 0.6)
+    shadowText(&pixels, words, x + 20, y + 9, 3, rgb(255, 230, 120))
 
 fn tallyScreen(pixels &Array<Color>, game &Game):
     shadeBox(&pixels, 0, 0, config::WIDTH, config::BAR_Y, rgb(4, 8, 24), 0.82)
@@ -302,10 +348,11 @@ fn paintHud(pixels &Array<Color>, game &Game):
     if game.state == State::PLAY and game.time < 2.6:
         centered(&pixels, $"FLOOR {game.floor}", 150, 7, rgb(240, 240, 240))
         centered(&pixels, floorName(game.floor), 220, 4, rgb(214, 180, 120))
+        centered(&pixels, "PRESS H FOR THE KEYS", 290, 3, rgb(200, 200, 210))
+    if game.state == State::PLAY and not game.paused:
+        hintLine(&pixels, &game)
     if game.state == State::PLAY and game.paused:
-        shadeBox(&pixels, 0, 0, config::WIDTH, view, rgb(0, 0, 0), 0.5)
-        centered(&pixels, "PAUSED", 200, 8, rgb(240, 240, 240))
-        centered(&pixels, "P TO GO ON     ESC TO QUIT", 290, 3, rgb(210, 210, 220))
+        keyCard(&pixels)
     if game.state == State::TITLE:
         titleScreen(&pixels, &game)
     if game.state == State::TALLY:

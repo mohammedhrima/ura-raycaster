@@ -24,6 +24,10 @@ fn hold(game &Game, key Key, down bool):
         case Key::SHIFT: game.running = down
         case Key::CTRL:  game.trigger = down
         case Key::F:     game.trigger = down
+        case Key::SPACE:
+            // the press decides between using and firing; letting go stops
+            if not down:
+                game.firing = False
         default:
 
 // one action per press: SDL repeats KEY_DOWN while a key is held
@@ -51,11 +55,19 @@ fn press(window &Window, game &Game, key Key):
         return
     if game.state != State::PLAY:
         return
+
+    // paused, the card is up: only the keys that go back do anything
+    if game.paused:
+        if key == Key::P or key == Key::H or key == Key::ENTER or key == Key::SPACE:
+            game.paused = False
+        return
+
     match key:
-        case Key::P:     game.paused = not game.paused
+        case Key::P:     game.paused = True
+        case Key::H:     game.paused = True
         case Key::TAB:   game.showMap = not game.showMap
         case Key::M:     game.showMap = not game.showMap
-        case Key::SPACE: operate(&game)
+        case Key::SPACE: act(&game)
         case Key::E:     operate(&game)
         case Key::NUM_1: chooseWeapon(&game, 0)
         case Key::NUM_2: chooseWeapon(&game, 1)

@@ -180,6 +180,36 @@ fn checks() i32:
     stand(&keep, 28.5, 6.5, 1)
     shot(&keep, &art, "secret")
 
+    test::group("one key")
+    load(&keep, 1)
+    stand(&keep, 2.5, 3.5, 1)
+    test::same("a door ahead shows a hint", hint(&keep), "SPACE  OPEN")
+    act(&keep)
+    test::check("space opens it", doorAtCell(&keep, 2, 4).move == 1)
+    test::check("and does not fire", not keep.firing)
+    test::same("an opening door shows no hint", hint(&keep), "")
+    stand(&keep, 24.5, 18.5, 0)
+    test::same("the gold door asks for the key", hint(&keep), "FIND THE GOLD KEY")
+    act(&keep)
+    test::check("space does not fire at it", not keep.firing)
+    stand(&keep, 30.5, 18.5, 0)
+    test::same("the switch shows its hint", hint(&keep), "SPACE  PULL THE SWITCH")
+    stand(&keep, 28.5, 6.5, 1)
+    test::same("a secret wall stays secret", hint(&keep), "")
+    act(&keep)
+    test::same("space pushes it", keep.secrets as i64, 1)
+
+    load(&keep, 1)
+    keep.ammo = 8
+    keep.weapon = 1
+    stand(&keep, 3.5, 5.5, 0)
+    act(&keep)
+    test::check("nothing ahead: space fires", keep.firing)
+    run(&keep, 0.05)
+    test::same("a shot goes off", keep.ammo as i64, 7)
+    keep.firing = False
+    load(&keep, 1)
+
     test::group("floors")
     stand(&keep, 30.5, 18.5, 0)
     shot(&keep, &art, "exit")

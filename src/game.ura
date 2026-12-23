@@ -65,6 +65,7 @@ struct Game:
     shot f64
     cool f64
     trigger bool
+    firing bool
     goFwd bool
     goBack bool
     turnLeft bool
@@ -272,6 +273,7 @@ fn load(game &Game, floor i32):
     game.shot = 0.0
     game.cool = 0.0
     game.trigger = False
+    game.firing = False
     game.noteTime = 0.0
     game.state = State::PLAY
     game.stateTime = 0.0
@@ -443,22 +445,69 @@ fn slideWall(game &Game, dt f64):
     game.pushY = ny
     game.pushSteps += 1
 
-// the space key: doors, secret walls and the exit switch in front
-fn operate(game &Game):
-    cx i32 = game.x as i32
-    cy i32 = game.y as i32
-    wx i32 = 0
-    wy i32 = 0
+// the step to the cell in front: along x when facing more that way
+fn stepX(game &Game) i32:
+    if cstd::fabs(game.dx) <= cstd::fabs(game.dy):
+        return 0
+    if game.dx < 0.0:
+        return -1
+    return 1
+
+fn stepY(game &Game) i32:
     if cstd::fabs(game.dx) > cstd::fabs(game.dy):
-        wx = 1
-        if game.dx < 0.0:
-            wx = -1
-    else:
-        wy = 1
-        if game.dy < 0.0:
-            wy = -1
-    tx i32 = cx + wx
-    ty i32 = cy + wy
+        return 0
+    if game.dy < 0.0:
+        return -1
+    return 1
+
+// what the space key would use in front: 1 a door, 2 a locked gold
+// door, 3 the exit switch, 4 a secret wall, 0 nothing
+fn useAhead(game &Game) i32:
+    tx i32 = (game.x as i32) + stepX(&game)
+    ty i32 = (game.y as i32) + stepY(&game)
+    if not inside(&game, tx, ty):
+        return 0
+
+    d i32 = doorIndex(&game, tx, ty)
+    if d >= 0:
+        door Door = game.doors[d]
+        if door.open >= 1.0 or door.move == 1:
+            return 0
+        if door.gold and not game.hasKey:
+            return 2
+        return 1
+
+    at i32 = ty * game.w + tx
+    if game.grid[at] == config::SWITCH:
+        return 3
+    if game.secret[at] != 0 and not game.pushing:
+        return 4
+    return 0
+
+// the one action key: use what is in front, or else fire
+fn act(game &Game):
+    if useAhead(&game) != 0:
+        operate(&game)
+        return
+    game.firing = True
+
+// the line shown over the status bar; secret walls stay secret
+fn hint(game &Game) String:
+    what i32 = useAhead(&game)
+    if what == 1:
+        return "SPACE  OPEN"
+    if what == 2:
+        return "FIND THE GOLD KEY"
+    if what == 3:
+        return "SPACE  PULL THE SWITCH"
+    return ""
+
+// the use key: doors, secret walls and the exit switch in front
+fn operate(game &Game):
+    wx i32 = stepX(&game)
+    wy i32 = stepY(&game)
+    tx i32 = (game.x as i32) + wx
+    ty i32 = (game.y as i32) + wy
     if not inside(&game, tx, ty):
         return
     d i32 = doorIndex(&game, tx, ty)
@@ -886,7 +935,7 @@ fn update(game &Game, dt f64):
     moveDoors(&game, dt)
     slideWall(&game, dt)
     flowField(&game)
-    if game.trigger and game.cool <= 0.0:
+    if (game.trigger or game.firing) and game.cool <= 0.0:
         attack(&game)
     for i in Range::new(0, game.things.size):
         t Thing = game.things[i]
