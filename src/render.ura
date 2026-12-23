@@ -1,0 +1,332 @@
+// The 3D view, drawn at VIEW_W x VIEW_H: floor and ceiling, walls and doors
+// by DDA, the sprites far to near against the wall depths, then the gun.
+
+fn dim(c Color, light f64) Color:
+    return Color::create(
+        (c.r as f64 * light) as u8,
+        (c.g as f64 * light) as u8,
+        (c.b as f64 * light) as u8,
+        255 as u8
+    )
+
+// light left after `dist` cells: a soft falloff, never black
+fn fog(dist f64) f64:
+    light f64 = 1.0 / (1.0 + dist * dist * 0.018)
+    if light < 0.22:
+        return 0.22
+    return light
+
+fn texel(v f64) i32:
+    t i32 = ((v - cstd::floor(v)) * 64.0) as i32
+    if t < 0:
+        return 0
+    if t > 63:
+        return 63
+    return t
+
+fn paintFlats(view &Array<Color>, game &Game, art &Art):
+    w i32 = config::VIEW_W
+    h i32 = config::VIEW_H
+    half i32 = h / 2
+    lx f64 = game.dx - game.px
+    ly f64 = game.dy - game.py
+    rx f64 = game.dx + game.px
+    ry f64 = game.dy + game.py
+    for y in Range::new(half, h):
+        rise i32 = y - half
+        if rise == 0:
+            rise = 1
+        dist f64 = (half as f64) / (rise as f64)
+        stepX f64 = dist * (rx - lx) / (w as f64)
+        stepY f64 = dist * (ry - ly) / (w as f64)
+        fx f64 = game.x + dist * lx
+        fy f64 = game.y + dist * ly
+        light f64 = fog(dist)
+        up i32 = h - 1 - y
+        for x in Range::new(0, w):
+            at i32 = texel(fy) * 64 + texel(fx)
+            view[y * w + x] = dim(art.floor[at], light)
+            view[up * w + x] = dim(art.ceil[at], light * 0.9)
+            fx += stepX
+            fy += stepY
+
+// a ray through a door cell: does it meet the panel, and where along it
+fn doorHit(game &Game, door &Door, mx i32, my i32, rdx f64, rdy f64, dist &f64, u &f64) bool:
+    if door.alongX:
+        if rdy == 0.0:
+            return False
+        t f64 = (my as f64 + 0.5 - game.y) / rdy
+        hx f64 = game.x + t * rdx - mx as f64
+        if t <= 0.0 or hx < 0.0 or hx >= 1.0 or hx < door.open:
+            return False
+        dist = t
+        u = hx - door.open
+        return True
+    if rdx == 0.0:
+        return False
+    t f64 = (mx as f64 + 0.5 - game.x) / rdx
+    hy f64 = game.y + t * rdy - my as f64
+    if t <= 0.0 or hy < 0.0 or hy >= 1.0 or hy < door.open:
+        return False
+    dist = t
+    u = hy - door.open
+    return True
+
+fn paintWalls(view &Array<Color>, zbuf &Array<f64>, game &Game, art &Art):
+    w i32 = config::VIEW_W
+    h i32 = config::VIEW_H
+    half i32 = h / 2
+    for x in Range::new(0, w):
+        cam f64 = 2.0 * (x as f64) / (w as f64) - 1.0
+        rdx f64 = game.dx + game.px * cam
+        rdy f64 = game.dy + game.py * cam
+        mx i32 = game.x as i32
+        my i32 = game.y as i32
+        ddx f64 = 1000000.0
+        ddy f64 = 1000000.0
+        if rdx != 0.0:
+            ddx = cstd::fabs(1.0 / rdx)
+        if rdy != 0.0:
+            ddy = cstd::fabs(1.0 / rdy)
+        sx i32 = 1
+        sy i32 = 1
+        nextX f64 = (mx as f64 + 1.0 - game.x) * ddx
+        nextY f64 = (my as f64 + 1.0 - game.y) * ddy
+        if rdx < 0.0:
+            sx = -1
+            nextX = (game.x - mx as f64) * ddx
+        if rdy < 0.0:
+            sy = -1
+            nextY = (game.y - my as f64) * ddy
+
+        side i32 = 0
+        tex i32 = -1
+        dist f64 = 64.0
+        u f64 = 0.0
+        inDoor bool = doorIndex(&game, mx, my) >= 0
+        steps i32 = 0
+        while tex < 0 and steps < 128:
+            steps += 1
+            if nextX < nextY:
+                nextX += ddx
+                mx += sx
+                side = 0
+            else:
+                nextY += ddy
+                my += sy
+                side = 1
+            id i32 = wallAt(&game, mx, my)
+            if id != 0:
+                dist = nextY - ddy
+                if side == 0:
+                    dist = nextX - ddx
+                along f64 = game.x + dist * rdx
+                if side == 0:
+                    along = game.y + dist * rdy
+                u = along - cstd::floor(along)
+                if side == 0 and rdx > 0.0:
+                    u = 1.0 - u
+                if side == 1 and rdy < 0.0:
+                    u = 1.0 - u
+                // the sides of a doorway show the door frame
+                tex = id - 1
+                if inDoor:
+                    tex = config::JAMB - 1
+                continue
+            d i32 = doorIndex(&game, mx, my)
+            inDoor = d >= 0
+            if inDoor:
+                door Door = game.doors[d]
+                if doorHit(&game, &door, mx, my, rdx, rdy, &dist, &u):
+                    tex = config::DOOR - 1
+                    if door.gold:
+                        tex = config::GOLD_DOOR - 1
+                    side = 0
+                    if door.alongX:
+                        side = 1
+        if tex < 0:
+            tex = 0
+        if dist < 0.0001:
+            dist = 0.0001
+        zbuf[x] = dist
+
+        tall i32 = ((h as f64) / dist) as i32
+        top i32 = half - tall / 2
+        tx i32 = (u * 64.0) as i32
+        if tx > 63:
+            tx = 63
+        if tx < 0:
+            tx = 0
+        light f64 = fog(dist)
+        if side == 1:
+            light = light * 0.74
+        base i32 = tex * 4096 + tx
+        y0 i32 = top
+        if y0 < 0:
+            y0 = 0
+        y1 i32 = top + tall
+        if y1 > h:
+            y1 = h
+        for y in Range::new(y0, y1):
+            ty i32 = ((y - top) * 64) / tall
+            view[y * w + x] = dim(art.walls[base + ty * 64], light)
+
+fn itemSprite(kind Kind) i32:
+    match kind:
+        case Kind::FOOD:   return 0
+        case Kind::MEDKIT: return 1
+        case Kind::CLIP:   return 2
+        case Kind::GUN:    return 3
+        case Kind::KEY:    return 4
+        case Kind::GOBLET: return 5
+        case Kind::CHEST:  return 6
+        case Kind::LIFE:   return 7
+        case Kind::BARREL: return 8
+        case Kind::PILLAR: return 9
+        case Kind::LAMP:   return 10
+        case Kind::PLANT:  return 11
+        case Kind::TABLE:  return 12
+        case Kind::BONES:  return 13
+        default:
+            return 14
+
+fn spriteOf(t &Thing) i32:
+    if not isEnemy(t.kind):
+        return config::ITEMS + itemSprite(t.kind)
+    base i32 = 0
+    if t.kind == Kind::OFFICER:
+        base = config::OFFICER
+    match t.pose:
+        case Pose::STAND: return base
+        case Pose::CHASE: return base + 1 + ((t.walk * 4.0) as i32) % 2
+        case Pose::AIM:   return base + 3
+        case Pose::SHOOT: return base + 4
+        case Pose::PAIN:  return base + 5
+        case Pose::DIE:
+            if t.timer < 0.25:
+                return base + 6
+            return base + 7
+        default:
+            return base + 8
+
+fn paintThings(view &Array<Color>, zbuf &Array<f64>, game &Game, art &Art):
+    w i32 = config::VIEW_W
+    h i32 = config::VIEW_H
+    half i32 = h / 2
+
+    // far to near, so near things cover far ones
+    game.order.clear()
+    game.depth.clear()
+    for i in Range::new(0, game.things.size):
+        t Thing = game.things[i]
+        if not t.alive:
+            continue
+        d f64 = viewDepth(&game, t.x, t.y)
+        if d < 0.15:
+            continue
+        at i32 = game.order.size
+        game.order.push(i)
+        game.depth.push(d)
+        // `and` evaluates both sides: test at > 0 on its own first
+        while at > 0:
+            if game.depth[at - 1] >= game.depth[at]:
+                break
+            keep i32 = game.order[at]
+            game.order[at] = game.order[at - 1]
+            game.order[at - 1] = keep
+            far f64 = game.depth[at]
+            game.depth[at] = game.depth[at - 1]
+            game.depth[at - 1] = far
+            at -= 1
+
+    for k in Range::new(0, game.order.size):
+        t Thing = game.things[game.order[k]]
+        depth f64 = game.depth[k]
+        across f64 = viewX(&game, t.x, t.y)
+        cx i32 = ((w as f64 / 2.0) * (1.0 + across / depth)) as i32
+        size i32 = ((h as f64) / depth) as i32
+        if size < 1:
+            continue
+        top i32 = half - size / 2
+        left i32 = cx - size / 2
+        light f64 = fog(depth)
+        base i32 = spriteOf(&t) * 4096
+        // the lamps glow: they keep their own light
+        if t.kind == Kind::LAMP:
+            light = 1.0
+
+        x0 i32 = left
+        if x0 < 0:
+            x0 = 0
+        x1 i32 = left + size
+        if x1 > w:
+            x1 = w
+        y0 i32 = top
+        if y0 < 0:
+            y0 = 0
+        y1 i32 = top + size
+        if y1 > h:
+            y1 = h
+        // Range counts down when the end is below the start: a sprite
+        // wholly off screen would walk x below zero
+        if x1 <= x0 or y1 <= y0:
+            continue
+        for x in Range::new(x0, x1):
+            if depth >= zbuf[x]:
+                continue
+            tx i32 = ((x - left) * 64) / size
+            for y in Range::new(y0, y1):
+                ty i32 = ((y - top) * 64) / size
+                c Color = art.sprites[base + ty * 64 + tx]
+                if c.a == (0 as u8):
+                    continue
+                view[y * w + x] = dim(c, light)
+
+// the weapon in hand, at the bottom of the view, bobbing with each step
+fn paintGun(view &Array<Color>, game &Game, art &Art):
+    if game.state != State::PLAY and game.state != State::DYING:
+        return
+    w i32 = config::VIEW_W
+    h i32 = config::VIEW_H
+    size i32 = 168
+    moving bool = game.goFwd or game.goBack or game.slideLeft or game.slideRight
+    bobX i32 = 0
+    bobY i32 = 0
+    if moving and game.state == State::PLAY:
+        bobX = (cstd::sin(game.clock * 7.0) * 9.0) as i32
+        bobY = (cstd::fabs(cstd::cos(game.clock * 7.0)) * 7.0) as i32
+    if game.state == State::DYING:
+        bobY = (game.stateTime * 120.0) as i32
+    frame i32 = 0
+    if game.shot > 0.0:
+        frame = 1
+    base i32 = (game.weapon * 2 + frame) * 4096
+    left i32 = w / 2 - size / 2 + bobX
+    top i32 = h - size + 6 + bobY
+    for y in Range::new(0, size):
+        vy i32 = top + y
+        if vy < 0 or vy >= h:
+            continue
+        ty i32 = (y * 64) / size
+        for x in Range::new(0, size):
+            vx i32 = left + x
+            if vx < 0 or vx >= w:
+                continue
+            c Color = art.guns[base + ty * 64 + (x * 64) / size]
+            if c.a == (0 as u8):
+                continue
+            view[vy * w + vx] = c
+
+fn paintView(view &Array<Color>, zbuf &Array<f64>, game &Game, art &Art):
+    paintFlats(&view, &game, &art)
+    paintWalls(&view, &zbuf, &game, &art)
+    paintThings(&view, &zbuf, &game, &art)
+    paintGun(&view, &game, &art)
+
+// each view pixel becomes a 2x2 block of the window, above the status bar
+fn upscale(pixels &Array<Color>, view &Array<Color>):
+    for y in Range::new(0, config::BAR_Y):
+        src i32 = (y / 2) * config::VIEW_W
+        dst i32 = y * config::WIDTH
+        for x in Range::new(0, config::WIDTH):
+            pixels[dst + x] = view[src + x / 2]

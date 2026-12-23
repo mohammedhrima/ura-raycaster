@@ -1,0 +1,119 @@
+// Two floors of the keep, one character per cell.
+// walls    # gray stone   B banner   % blue stone   J cell bars   W wood   F portrait
+//          R brick        M metal    X exit switch
+// doors    | door (it opens with space)   L gold door, it needs the gold key
+// secrets  $ * =   gray, wood and brick walls that slide away when pushed
+// things   P start   g guard   o officer   f food   h medkit   c clip   m machine gun
+//          k gold key   t goblet   T chest   + extra life
+//          b barrel   p pillar   l lamp   y plant   n table   x bones   a armor
+
+fn floorName(floor i32) String:
+    if floor == 1:
+        return "THE CELLS"
+    return "THE GREAT HALL"
+
+fn layout(floor i32) Array<String>:
+    rows Array<String>
+    if floor == 1:
+        rows.push("%%%%%%%%%%%%%%%###B##B####WWFWWW")
+        rows.push("%x..%f..%..x%%%y........y#y...kW")
+        rows.push("%.P.%.g.%.c.%%B..........#.....F")
+        rows.push("%...%...%...%%%..p.l..p..|..o..W")
+        rows.push("%J|J%J|J%J|J%%%..........#.....W")
+        rows.push("%.............%...g......#..n..F")
+        rows.push("%......l......|....nn....#t....W")
+        rows.push("%.............%......g...#WW*WWW")
+        rows.push("%J|J%J|J%J|J%%%....l.....#Wt..WW")
+        rows.push("%...%...%...%%%..p....p..#WT.+WW")
+        rows.push("%.h.%.g.%x..%%%f........c#WWWWWW")
+        rows.push("%...%...%...%%%..........#WWWWWW")
+        rows.push("%%%%%%%%%%%%%%%####|######MMMMMM")
+        rows.push("#a............#bb........RMMMMMM")
+        rows.push("#.c.........m.#b......c..RMMMMMM")
+        rows.push("#...g.........#....l.....RMMMMMM")
+        rows.push("#.............#..........R.....M")
+        rows.push("#.....l.......|.....g....R.....M")
+        rows.push("#.............#..........L..l..X")
+        rows.push("#........g....#.......o..R.....M")
+        rows.push("#..nn.........#....l....bR.....M")
+        rows.push("#b.....f....b.#..h.....bbRMMMMMM")
+        rows.push("#.............#..........RMMMMMM")
+        rows.push("###############RRRRRRRRRRRMMMMMM")
+        return rows
+    rows.push("######WWWWWWWWW#RRRRRRRRRRR#####")
+    rows.push("######y.......y#b........fRt..T#")
+    rows.push("######...n.n...#..n..n....=...+#")
+    rows.push("######..o...l..#...g...l..Rc..t#")
+    rows.push("######.........#..........R#####")
+    rows.push("##########|##B###B##|###########")
+    rows.push("######y..................y######")
+    rows.push("######......g......g......######")
+    rows.push("######...p...p....p...p...BMMMMM")
+    rows.push("MMMMMM....................#....M")
+    rows.push("M....M.....l........l.....#....M")
+    rows.push("M.P..|....................L..l.X")
+    rows.push("M....M......nn....nn......#....M")
+    rows.push("M....M.....l...o....l.....#....M")
+    rows.push("MMMMMM....................#MMMMM")
+    rows.push("######...p...p....p...p...B#####")
+    rows.push("######..g..............g..######")
+    rows.push("######y..........c.......y######")
+    rows.push("######%%%%%%%%%|%%%%%%%%%%%#####")
+    rows.push("#####%.........l..........%#####")
+    rows.push("#####%..g.....x.....g.....%#####")
+    rows.push("#####%JJ|JJ%JJJ|JJJ%JJ|JJJ%#####")
+    rows.push("#####%..x..%...g...%......%#####")
+    rows.push("#####%h....%.....c.%....k.%#####")
+    rows.push("######%%%%%%%%%%%%%%%%%%%%%#####")
+    return rows
+
+// the way the player faces at the start: 0 east, 1 south, 2 west, 3 north
+fn startFacing(floor i32) i32:
+    if floor == 1:
+        return 1
+    return 0
+
+// wall texture of a map character, 0 for open floor
+fn wallOf(c char) i32:
+    match c:
+        case '#': return 1
+        case 'B': return 2
+        case '%': return 3
+        case 'J': return 4
+        case 'W': return 5
+        case 'F': return 6
+        case 'R': return 7
+        case 'M': return 8
+        case 'X': return 9
+        case '$': return 1
+        case '*': return 5
+        case '=': return 7
+        default:
+            return 0
+
+fn isSecret(c char) bool:
+    return c == '$' or c == '*' or c == '='
+
+// the thing a map character places, False when it places none
+fn thingOf(c char, kind &Kind) bool:
+    match c:
+        case 'g': kind = Kind::GUARD
+        case 'o': kind = Kind::OFFICER
+        case 'f': kind = Kind::FOOD
+        case 'h': kind = Kind::MEDKIT
+        case 'c': kind = Kind::CLIP
+        case 'm': kind = Kind::GUN
+        case 'k': kind = Kind::KEY
+        case 't': kind = Kind::GOBLET
+        case 'T': kind = Kind::CHEST
+        case '+': kind = Kind::LIFE
+        case 'b': kind = Kind::BARREL
+        case 'p': kind = Kind::PILLAR
+        case 'l': kind = Kind::LAMP
+        case 'y': kind = Kind::PLANT
+        case 'n': kind = Kind::TABLE
+        case 'x': kind = Kind::BONES
+        case 'a': kind = Kind::ARMOR
+        default:
+            return False
+    return True

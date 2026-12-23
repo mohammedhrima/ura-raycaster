@@ -1,0 +1,33 @@
+mod config:
+    WIDTH      i32 = 960
+    HEIGHT     i32 = 600
+    VIEW_W     i32 = 480
+    VIEW_H     i32 = 260
+    BAR_Y      i32 = 520
+    TEX        i32 = 64
+    FPS_MS     i64 = 16
+    WALK       f64 = 3.0
+    RUN        f64 = 5.2
+    TURN       f64 = 2.4
+    RADIUS     f64 = 0.24
+    DOOR_SPEED f64 = 2.2
+    DOOR_WAIT  f64 = 4.0
+    FLOORS     i32 = 2
+    LIFE_EVERY i32 = 20000
+
+    // wall textures, as stored in the grid (1 based)
+    SWITCH     i32 = 9
+    SWITCH_ON  i32 = 10
+    DOOR       i32 = 11
+    GOLD_DOOR  i32 = 12
+    JAMB       i32 = 13
+    WALLS      i32 = 13
+
+    // sprites: 9 guard frames, 9 officer frames, then one per item
+    OFFICER    i32 = 9
+    ITEMS      i32 = 18
+    SPRITES    i32 = 33
+
+enum Kind: GUARD, OFFICER, FOOD, MEDKIT, CLIP, GUN, KEY, GOBLET, CHEST, LIFE, BARREL, PILLAR, LAMP, PLANT, TABLE, BONES, ARMOR
+enum Pose: STAND, CHASE, AIM, SHOOT, PAIN, DIE, DEAD
+enum State: TITLE, PLAY, DYING, TALLY, OVER, WON

@@ -1,0 +1,898 @@
+// The rules: the player, doors, secret walls, guards and pickups.
+
+struct Thing:
+    kind Kind
+    x f64
+    y f64
+    hp i32
+    alive bool
+    pose Pose
+    timer f64
+    cool f64
+    walk f64
+    tx i32
+    ty i32
+
+struct Door:
+    x i32
+    y i32
+    open f64
+    move i32
+    wait f64
+    gold bool
+    alongX bool
+
+struct Game:
+    floor i32
+    w i32
+    h i32
+    grid Array<i32>
+    doorAt Array<i32>
+    secret Array<i32>
+    blocks Array<i32>
+    doors Array<Door>
+    things Array<Thing>
+    flow Array<i32>
+    queue Array<i32>
+    order Array<i32>
+    depth Array<f64>
+    x f64
+    y f64
+    dx f64
+    dy f64
+    px f64
+    py f64
+    health i32
+    ammo i32
+    lives i32
+    score i32
+    nextLife i32
+    weapon i32
+    best i32
+    hasKey bool
+    kills i32
+    killsTotal i32
+    loot i32
+    lootTotal i32
+    secrets i32
+    secretsTotal i32
+    time f64
+    clock f64
+    state State
+    stateTime f64
+    hurt f64
+    bonus f64
+    shot f64
+    cool f64
+    trigger bool
+    goFwd bool
+    goBack bool
+    turnLeft bool
+    turnRight bool
+    slideLeft bool
+    slideRight bool
+    strafe bool
+    running bool
+    showMap bool
+    paused bool
+    note String
+    noteTime f64
+    look i32
+    lookTime f64
+    grin f64
+    killer i32
+    seed i64
+    pushing bool
+    pushX i32
+    pushY i32
+    pushDx i32
+    pushDy i32
+    pushSteps i32
+    pushTime f64
+    pushTex i32
+
+// a repeatable 0..255 roll
+fn roll(game &Game) i32:
+    game.seed = (game.seed * 1103515245 + 12345) % 2147483648
+    return ((game.seed / 65536) % 256) as i32
+
+fn inside(game &Game, x i32, y i32) bool:
+    return x >= 0 and y >= 0 and x < game.w and y < game.h
+
+// wall texture at a cell, 1 outside the map
+fn wallAt(game &Game, x i32, y i32) i32:
+    if not inside(&game, x, y):
+        return 1
+    return game.grid[y * game.w + x]
+
+fn doorIndex(game &Game, x i32, y i32) i32:
+    if not inside(&game, x, y):
+        return -1
+    return game.doorAt[y * game.w + x]
+
+// a wall, a door that is not open, or a barrel, table and such
+fn blocked(game &Game, x i32, y i32) bool:
+    if wallAt(&game, x, y) != 0:
+        return True
+    d i32 = doorIndex(&game, x, y)
+    if d >= 0:
+        door Door = game.doors[d]
+        if door.open < 0.95:
+            return True
+    return game.blocks[y * game.w + x] != 0
+
+// light and bullets pass: no wall, and any door at least half open
+fn seeThrough(game &Game, x i32, y i32) bool:
+    if wallAt(&game, x, y) != 0:
+        return False
+    d i32 = doorIndex(&game, x, y)
+    if d >= 0:
+        door Door = game.doors[d]
+        return door.open > 0.5
+    return True
+
+fn clearLine(game &Game, ax f64, ay f64, bx f64, by f64) bool:
+    dx f64 = bx - ax
+    dy f64 = by - ay
+    dist f64 = cstd::sqrt(dx * dx + dy * dy)
+    steps i32 = (dist * 8.0) as i32 + 1
+    for i in Range::new(1, steps):
+        t f64 = (i as f64) / (steps as f64)
+        if not seeThrough(&game, (ax + dx * t) as i32, (ay + dy * t) as i32):
+            return False
+    return True
+
+fn isEnemy(kind Kind) bool:
+    return kind == Kind::GUARD or kind == Kind::OFFICER
+
+fn isDecor(kind Kind) bool:
+    match kind:
+        case Kind::BARREL: return True
+        case Kind::PILLAR: return True
+        case Kind::PLANT:  return True
+        case Kind::TABLE:  return True
+        case Kind::ARMOR:  return True
+        default:
+            return False
+
+fn isLoot(kind Kind) bool:
+    return kind == Kind::GOBLET or kind == Kind::CHEST or kind == Kind::LIFE
+
+// a guard that still stands in the way
+fn standing(t &Thing) bool:
+    if not isEnemy(t.kind):
+        return False
+    return t.pose != Pose::DIE and t.pose != Pose::DEAD
+
+fn say(game &Game, words String):
+    game.note = words
+    game.noteTime = 2.4
+
+fn addThing(game &Game, kind Kind, x f64, y f64):
+    hp i32 = 0
+    if kind == Kind::GUARD:
+        hp = 25
+    if kind == Kind::OFFICER:
+        hp = 50
+    thing Thing = {
+        kind: kind,
+        x: x,
+        y: y,
+        hp: hp,
+        alive: True,
+        pose: Pose::STAND,
+        timer: 0.0,
+        cool: 0.0,
+        walk: 0.0,
+        tx: x as i32,
+        ty: y as i32
+    }
+    game.things.push(thing)
+
+fn face(game &Game, way i32):
+    game.dx = 1.0
+    game.dy = 0.0
+    if way == 1:
+        game.dx = 0.0
+        game.dy = 1.0
+    if way == 2:
+        game.dx = -1.0
+    if way == 3:
+        game.dx = 0.0
+        game.dy = -1.0
+    game.px = -game.dy * 0.66
+    game.py = game.dx * 0.66
+
+// lay out a floor: walls, doors, things and the player
+fn load(game &Game, floor i32):
+    rows Array<String> = layout(floor)
+    game.floor = floor
+    game.h = rows.size
+    game.w = rows[0].size
+    game.grid.clear()
+    game.doorAt.clear()
+    game.secret.clear()
+    game.blocks.clear()
+    game.doors.clear()
+    game.things.clear()
+    game.killsTotal = 0
+    game.lootTotal = 0
+    game.secretsTotal = 0
+    for y in Range::new(0, game.h):
+        row String = rows[y]
+        for x in Range::new(0, game.w):
+            c char = row[x]
+            game.grid.push(wallOf(c))
+            game.doorAt.push(-1)
+            game.blocks.push(0)
+            game.secret.push(0)
+            if isSecret(c):
+                game.secret[y * game.w + x] = 1
+                game.secretsTotal += 1
+            if c == '|' or c == 'L':
+                game.doorAt[y * game.w + x] = game.doors.size
+                door Door = {
+                    x: x,
+                    y: y,
+                    open: 0.0,
+                    move: 0,
+                    wait: 0.0,
+                    gold: c == 'L',
+                    alongX: False
+                }
+                game.doors.push(door)
+            if c == 'P':
+                game.x = x as f64 + 0.5
+                game.y = y as f64 + 0.5
+            kind Kind = Kind::GUARD
+            if thingOf(c, &kind):
+                addThing(&game, kind, x as f64 + 0.5, y as f64 + 0.5)
+                if isEnemy(kind):
+                    game.killsTotal += 1
+                if isLoot(kind):
+                    game.lootTotal += 1
+                if isDecor(kind):
+                    game.blocks[y * game.w + x] = 1
+    // a door with walls east and west lies along x: you pass it going north or south
+    for i in Range::new(0, game.doors.size):
+        door Door = game.doors[i]
+        east bool = wallAt(&game, door.x + 1, door.y) != 0
+        west bool = wallAt(&game, door.x - 1, door.y) != 0
+        door.alongX = east and west
+        game.doors[i] = door
+    face(&game, startFacing(floor))
+    game.kills = 0
+    game.loot = 0
+    game.secrets = 0
+    game.time = 0.0
+    game.hasKey = False
+    game.pushing = False
+    game.hurt = 0.0
+    game.bonus = 0.0
+    game.shot = 0.0
+    game.cool = 0.0
+    game.trigger = False
+    game.noteTime = 0.0
+    game.state = State::PLAY
+    game.stateTime = 0.0
+
+fn newGame(game &Game):
+    game.lives = 3
+    game.score = 0
+    game.nextLife = config::LIFE_EVERY
+    game.health = 100
+    game.ammo = 8
+    game.weapon = 1
+    game.best = 1
+    load(&game, 1)
+
+fn addScore(game &Game, points i32):
+    game.score += points
+    while game.score >= game.nextLife:
+        game.lives += 1
+        game.nextLife += config::LIFE_EVERY
+        say(&game, "EXTRA LIFE")
+
+fn turn(game &Game, angle f64):
+    c f64 = cstd::cos(angle)
+    s f64 = cstd::sin(angle)
+    dx f64 = game.dx * c - game.dy * s
+    game.dy = game.dx * s + game.dy * c
+    game.dx = dx
+    px f64 = game.px * c - game.py * s
+    game.py = game.px * s + game.py * c
+    game.px = px
+
+// room for the player at (x, y): walls, closed doors, decor, guards
+fn roomAt(game &Game, x f64, y f64) bool:
+    r f64 = config::RADIUS
+    if blocked(&game, (x - r) as i32, (y - r) as i32) or blocked(&game, (x + r) as i32, (y - r) as i32):
+        return False
+    if blocked(&game, (x - r) as i32, (y + r) as i32) or blocked(&game, (x + r) as i32, (y + r) as i32):
+        return False
+    for i in Range::new(0, game.things.size):
+        t Thing = game.things[i]
+        if not standing(&t):
+            continue
+        near bool = cstd::fabs(t.x - x) < 0.5 and cstd::fabs(t.y - y) < 0.5
+        closer bool = (t.x - x) * (t.x - x) + (t.y - y) * (t.y - y) < (t.x - game.x) * (t.x - game.x) + (t.y - game.y) * (t.y - game.y)
+        if near and closer:
+            return False
+    return True
+
+fn walk(game &Game, dt f64):
+    ahead f64 = 0.0
+    if game.goFwd:
+        ahead += 1.0
+    if game.goBack:
+        ahead -= 1.0
+    side f64 = 0.0
+    if game.slideRight:
+        side += 1.0
+    if game.slideLeft:
+        side -= 1.0
+    spin f64 = 0.0
+    if game.turnRight:
+        spin += 1.0
+    if game.turnLeft:
+        spin -= 1.0
+    // alt held: the turn keys step sideways
+    if game.strafe:
+        side += spin
+        spin = 0.0
+    speed f64 = config::WALK
+    if game.running:
+        speed = config::RUN
+    if spin != 0.0:
+        turn(&game, spin * config::TURN * dt * speed / config::WALK)
+
+    plane f64 = cstd::sqrt(game.px * game.px + game.py * game.py)
+    mx f64 = game.dx * ahead + game.px / plane * side
+    my f64 = game.dy * ahead + game.py / plane * side
+    size f64 = cstd::sqrt(mx * mx + my * my)
+    if size == 0.0:
+        return
+    step f64 = speed * dt / size
+    nx f64 = game.x + mx * step
+    ny f64 = game.y + my * step
+    if roomAt(&game, nx, game.y):
+        game.x = nx
+    if roomAt(&game, game.x, ny):
+        game.y = ny
+
+// where a point sits in front of the player: across (x) and depth (y)
+fn viewX(game &Game, x f64, y f64) f64:
+    inv f64 = 1.0 / (game.px * game.dy - game.dx * game.py)
+    return inv * (game.dy * (x - game.x) - game.dx * (y - game.y))
+
+fn viewDepth(game &Game, x f64, y f64) f64:
+    inv f64 = 1.0 / (game.px * game.dy - game.dx * game.py)
+    return inv * (-game.py * (x - game.x) + game.px * (y - game.y))
+
+// someone stands in the cell: the player or a guard on its way through
+fn occupied(game &Game, x i32, y i32) bool:
+    if (game.x as i32) == x and (game.y as i32) == y:
+        return True
+    for i in Range::new(0, game.things.size):
+        t Thing = game.things[i]
+        if not standing(&t):
+            continue
+        if (t.x as i32) == x and (t.y as i32) == y:
+            return True
+        if t.tx == x and t.ty == y:
+            return True
+    return False
+
+fn openDoor(game &Game, d i32):
+    door Door = game.doors[d]
+    if door.open < 1.0:
+        door.move = 1
+    else:
+        door.wait = config::DOOR_WAIT
+    game.doors[d] = door
+
+fn moveDoors(game &Game, dt f64):
+    for i in Range::new(0, game.doors.size):
+        door Door = game.doors[i]
+        if door.move == 1:
+            door.open += config::DOOR_SPEED * dt
+            if door.open >= 1.0:
+                door.open = 1.0
+                door.move = 0
+                door.wait = config::DOOR_WAIT
+        elif door.move == -1:
+            if occupied(&game, door.x, door.y):
+                door.move = 1
+            else:
+                door.open -= config::DOOR_SPEED * dt
+                if door.open <= 0.0:
+                    door.open = 0.0
+                    door.move = 0
+        elif door.open >= 1.0:
+            door.wait -= dt
+            if door.wait <= 0.0 and not occupied(&game, door.x, door.y):
+                door.move = -1
+        game.doors[i] = door
+
+// a cell a pushed wall may slide into
+fn freeCell(game &Game, x i32, y i32) bool:
+    if wallAt(&game, x, y) != 0 or doorIndex(&game, x, y) >= 0:
+        return False
+    if game.blocks[y * game.w + x] != 0:
+        return False
+    return not occupied(&game, x, y)
+
+fn slideWall(game &Game, dt f64):
+    if not game.pushing:
+        return
+    game.pushTime += dt
+    if game.pushTime < 0.4:
+        return
+    game.pushTime = 0.0
+    nx i32 = game.pushX + game.pushDx
+    ny i32 = game.pushY + game.pushDy
+    if game.pushSteps >= 2 or not inside(&game, nx, ny):
+        game.pushing = False
+        return
+    if not freeCell(&game, nx, ny):
+        game.pushing = False
+        return
+    game.grid[game.pushY * game.w + game.pushX] = 0
+    game.grid[ny * game.w + nx] = game.pushTex
+    game.pushX = nx
+    game.pushY = ny
+    game.pushSteps += 1
+
+// the space key: doors, secret walls and the exit switch in front
+fn operate(game &Game):
+    cx i32 = game.x as i32
+    cy i32 = game.y as i32
+    wx i32 = 0
+    wy i32 = 0
+    if cstd::fabs(game.dx) > cstd::fabs(game.dy):
+        wx = 1
+        if game.dx < 0.0:
+            wx = -1
+    else:
+        wy = 1
+        if game.dy < 0.0:
+            wy = -1
+    tx i32 = cx + wx
+    ty i32 = cy + wy
+    if not inside(&game, tx, ty):
+        return
+    d i32 = doorIndex(&game, tx, ty)
+    if d >= 0:
+        door Door = game.doors[d]
+        if door.gold and not game.hasKey:
+            say(&game, "YOU NEED THE GOLD KEY")
+            return
+        if door.open >= 1.0:
+            if not occupied(&game, tx, ty):
+                door.move = -1
+                game.doors[d] = door
+            return
+        door.move = 1
+        game.doors[d] = door
+        return
+    at i32 = ty * game.w + tx
+    if game.grid[at] == config::SWITCH:
+        game.grid[at] = config::SWITCH_ON
+        game.state = State::TALLY
+        game.stateTime = 0.0
+        addScore(&game, 1000)
+        return
+    if game.secret[at] != 0 and not game.pushing:
+        if not freeCell(&game, tx + wx, ty + wy):
+            return
+        game.secret[at] = 0
+        game.pushing = True
+        game.pushX = tx
+        game.pushY = ty
+        game.pushDx = wx
+        game.pushDy = wy
+        game.pushSteps = 0
+        game.pushTime = 0.4
+        game.pushTex = game.grid[at]
+        game.secrets += 1
+        say(&game, "SECRET FOUND")
+
+// steps from every cell to the player, for guards to follow
+fn flowField(game &Game):
+    n i32 = game.w * game.h
+    if game.flow.size != n:
+        game.flow.resize(n)
+    for i in Range::new(0, n):
+        game.flow[i] = -1
+    game.queue.clear()
+    start i32 = (game.y as i32) * game.w + (game.x as i32)
+    game.flow[start] = 0
+    game.queue.push(start)
+    head i32 = 0
+    while head < game.queue.size:
+        c i32 = game.queue[head]
+        head += 1
+        cx i32 = c % game.w
+        cy i32 = c / game.w
+        for k in Range::new(0, 4):
+            nx i32 = cx
+            ny i32 = cy
+            if k == 0:
+                nx += 1
+            if k == 1:
+                nx -= 1
+            if k == 2:
+                ny += 1
+            if k == 3:
+                ny -= 1
+            if not inside(&game, nx, ny):
+                continue
+            at i32 = ny * game.w + nx
+            if game.flow[at] >= 0 or game.grid[at] != 0 or game.blocks[at] != 0:
+                continue
+            game.flow[at] = game.flow[c] + 1
+            game.queue.push(at)
+
+// steps a guard is from the player, -1 when there is no way
+fn pathTo(game &Game, t &Thing) i32:
+    x i32 = t.x as i32
+    y i32 = t.y as i32
+    if not inside(&game, x, y):
+        return -1
+    return game.flow[y * game.w + x]
+
+// another guard is in that cell or on its way there
+fn claimed(game &Game, me i32, x i32, y i32) bool:
+    for i in Range::new(0, game.things.size):
+        if i == me:
+            continue
+        t Thing = game.things[i]
+        if not standing(&t):
+            continue
+        if t.tx == x and t.ty == y:
+            return True
+        if (t.x as i32) == x and (t.y as i32) == y:
+            return True
+    return False
+
+fn wake(t &Thing):
+    if t.pose == Pose::STAND:
+        t.pose = Pose::CHASE
+        t.timer = 0.0
+        t.cool = 0.6
+
+// a shot is heard by every guard a few rooms away
+fn alert(game &Game):
+    for i in Range::new(0, game.things.size):
+        t Thing = game.things[i]
+        if not standing(&t):
+            continue
+        steps i32 = pathTo(&game, &t)
+        if steps >= 0 and steps < 16:
+            wake(&t)
+            game.things[i] = t
+
+fn hurtPlayer(game &Game, damage i32, from_guard i32):
+    if game.state != State::PLAY:
+        return
+    game.health -= damage
+    game.hurt = 0.25 + (damage as f64) / 60.0
+    if game.health <= 0:
+        game.health = 0
+        game.state = State::DYING
+        game.stateTime = 0.0
+        game.killer = from_guard
+
+// a guard walks cell to cell, down the flow toward the player
+fn chase(game &Game, me i32, t &Thing, dt f64):
+    speed f64 = 1.3
+    if t.kind == Kind::OFFICER:
+        speed = 2.1
+    gx f64 = t.tx as f64 + 0.5
+    gy f64 = t.ty as f64 + 0.5
+    ddx f64 = gx - t.x
+    ddy f64 = gy - t.y
+    dist f64 = cstd::sqrt(ddx * ddx + ddy * ddy)
+    if dist < 0.02:
+        t.x = gx
+        t.y = gy
+        here i32 = t.ty * game.w + t.tx
+        mine i32 = game.flow[here]
+        if mine <= 1:
+            return
+        bestX i32 = -1
+        bestY i32 = -1
+        bestFlow i32 = mine
+        first i32 = roll(&game) % 4
+        for j in Range::new(0, 4):
+            k i32 = (first + j) % 4
+            nx i32 = t.tx
+            ny i32 = t.ty
+            if k == 0:
+                nx += 1
+            if k == 1:
+                nx -= 1
+            if k == 2:
+                ny += 1
+            if k == 3:
+                ny -= 1
+            if not inside(&game, nx, ny):
+                continue
+            f i32 = game.flow[ny * game.w + nx]
+            if f < 0 or f >= bestFlow:
+                continue
+            if claimed(&game, me, nx, ny):
+                continue
+            bestX = nx
+            bestY = ny
+            bestFlow = f
+        if bestX < 0:
+            return
+        t.tx = bestX
+        t.ty = bestY
+        return
+    // a closed door on the way: open it and wait
+    d i32 = doorIndex(&game, t.tx, t.ty)
+    if d >= 0:
+        door Door = game.doors[d]
+        if door.open < 0.95:
+            openDoor(&game, d)
+            return
+    step f64 = speed * dt
+    if step > dist:
+        step = dist
+    t.x += ddx / dist * step
+    t.y += ddy / dist * step
+    t.walk += dt
+
+fn shootAt(game &Game, me i32, t &Thing):
+    dx f64 = game.x - t.x
+    dy f64 = game.y - t.y
+    dist f64 = cstd::sqrt(dx * dx + dy * dy)
+    aim i32 = 236 - (dist * 18.0) as i32
+    if game.goFwd or game.goBack or game.slideLeft or game.slideRight:
+        aim -= 40
+    if aim < 30:
+        aim = 30
+    if roll(&game) >= aim:
+        return
+    damage i32 = 3 + roll(&game) % 6
+    if dist < 2.0:
+        damage = 12 + roll(&game) % 14
+    elif dist < 5.0:
+        damage = 6 + roll(&game) % 10
+    hurtPlayer(&game, damage, me)
+
+fn think(game &Game, me i32, t &Thing, dt f64):
+    t.timer += dt
+    t.cool -= dt
+    dx f64 = game.x - t.x
+    dy f64 = game.y - t.y
+    dist f64 = cstd::sqrt(dx * dx + dy * dy)
+    match t.pose:
+        case Pose::STAND:
+            if dist < 14.0 and clearLine(&game, t.x, t.y, game.x, game.y):
+                wake(&t)
+        case Pose::CHASE:
+            chase(&game, me, &t, dt)
+            if t.cool <= 0.0 and dist < 16.0 and clearLine(&game, t.x, t.y, game.x, game.y):
+                t.pose = Pose::AIM
+                t.timer = 0.0
+        case Pose::AIM:
+            if t.timer > 0.32:
+                t.pose = Pose::SHOOT
+                t.timer = 0.0
+                if clearLine(&game, t.x, t.y, game.x, game.y):
+                    shootAt(&game, me, &t)
+        case Pose::SHOOT:
+            if t.timer > 0.18:
+                t.pose = Pose::CHASE
+                t.timer = 0.0
+                t.cool = 0.7 + (roll(&game) as f64) / 160.0
+        case Pose::PAIN:
+            if t.timer > 0.24:
+                t.pose = Pose::CHASE
+                t.timer = 0.0
+        case Pose::DIE:
+            if t.timer > 0.5:
+                t.pose = Pose::DEAD
+        default:
+
+// walking over a pickup takes it, when it is of any use
+fn touch(game &Game, t &Thing):
+    dx f64 = game.x - t.x
+    dy f64 = game.y - t.y
+    if dx * dx + dy * dy > 0.36:
+        return
+    took bool = True
+    match t.kind:
+        case Kind::FOOD:
+            took = game.health < 100
+            if took:
+                game.health += 10
+        case Kind::MEDKIT:
+            took = game.health < 100
+            if took:
+                game.health += 25
+        case Kind::CLIP:
+            took = game.ammo < 99
+            if took:
+                game.ammo += 8
+                if game.weapon == 0:
+                    game.weapon = game.best
+        case Kind::GUN:
+            game.best = 2
+            game.weapon = 2
+            game.ammo += 6
+            game.grin = 2.0
+            say(&game, "MACHINE GUN")
+        case Kind::KEY:
+            game.hasKey = True
+            say(&game, "GOLD KEY")
+        case Kind::GOBLET:
+            addScore(&game, 500)
+            game.loot += 1
+        case Kind::CHEST:
+            addScore(&game, 1000)
+            game.loot += 1
+        case Kind::LIFE:
+            game.lives += 1
+            game.health = 100
+            game.ammo += 25
+            game.loot += 1
+            say(&game, "EXTRA LIFE")
+        default:
+            took = False
+    if not took:
+        return
+    if game.health > 100:
+        game.health = 100
+    if game.ammo > 99:
+        game.ammo = 99
+    game.bonus = 0.3
+    t.alive = False
+
+// fire the weapon in hand at whoever stands at the crosshair
+fn attack(game &Game):
+    if game.weapon > 0 and game.ammo <= 0:
+        game.weapon = 0
+    game.shot = 0.32
+    game.cool = 0.36
+    if game.weapon == 2:
+        game.cool = 0.11
+        game.shot = 0.1
+    if game.weapon == 0:
+        game.cool = 0.42
+    if game.weapon > 0:
+        game.ammo -= 1
+        alert(&game)
+
+    reach f64 = 40.0
+    wide f64 = 0.3
+    if game.weapon == 0:
+        reach = 1.4
+        wide = 0.5
+    best i32 = -1
+    bestDepth f64 = reach
+    for i in Range::new(0, game.things.size):
+        t Thing = game.things[i]
+        if not standing(&t):
+            continue
+        depth f64 = viewDepth(&game, t.x, t.y)
+        across f64 = cstd::fabs(viewX(&game, t.x, t.y))
+        if depth < 0.1 or depth > bestDepth or across > wide:
+            continue
+        if clearLine(&game, game.x, game.y, t.x, t.y):
+            best = i
+            bestDepth = depth
+    if best < 0:
+        return
+    hit Thing = game.things[best]
+    damage i32 = 6 + roll(&game) % 10
+    if bestDepth < 2.0:
+        damage = 15 + roll(&game) % 15
+    elif bestDepth < 4.0:
+        damage = 10 + roll(&game) % 12
+    if game.weapon == 0:
+        damage = 10 + roll(&game) % 20
+    // a guard who never saw you coming takes it twice as hard
+    if hit.pose == Pose::STAND:
+        damage = damage * 2
+    hit.hp -= damage
+    hit.timer = 0.0
+    if hit.hp <= 0:
+        hit.pose = Pose::DIE
+        game.kills += 1
+        if hit.kind == Kind::OFFICER:
+            addScore(&game, 400)
+        else:
+            addScore(&game, 100)
+        game.things[best] = hit
+        addThing(&game, Kind::CLIP, hit.x, hit.y)
+        return
+    hit.pose = Pose::PAIN
+    game.things[best] = hit
+
+fn chooseWeapon(game &Game, pick i32):
+    if pick > game.best:
+        return
+    if pick > 0 and game.ammo <= 0:
+        return
+    game.weapon = pick
+
+// the dying player turns to face whoever got them
+fn faceKiller(game &Game, dt f64):
+    if game.killer < 0 or game.killer >= game.things.size:
+        return
+    t Thing = game.things[game.killer]
+    vx f64 = t.x - game.x
+    vy f64 = t.y - game.y
+    cross f64 = game.dx * vy - game.dy * vx
+    dot f64 = game.dx * vx + game.dy * vy
+    angle f64 = cstd::atan2(cross, dot)
+    step f64 = 3.0 * dt
+    if cstd::fabs(angle) < step:
+        turn(&game, angle)
+    elif angle > 0.0:
+        turn(&game, step)
+    else:
+        turn(&game, -step)
+
+// a life lost: the floor starts over, or the game ends
+fn respawn(game &Game):
+    if game.lives <= 0:
+        game.state = State::OVER
+        game.stateTime = 0.0
+        return
+    game.lives -= 1
+    game.health = 100
+    game.ammo = 8
+    game.weapon = 1
+    game.best = 1
+    load(&game, game.floor)
+
+fn nextFloor(game &Game):
+    if game.floor >= config::FLOORS:
+        game.state = State::WON
+        game.stateTime = 0.0
+        return
+    load(&game, game.floor + 1)
+
+fn update(game &Game, dt f64):
+    game.clock += dt
+    game.stateTime += dt
+    game.hurt -= dt
+    game.bonus -= dt
+    game.shot -= dt
+    game.cool -= dt
+    game.noteTime -= dt
+    game.grin -= dt
+    game.lookTime -= dt
+    if game.lookTime <= 0.0:
+        game.look = roll(&game) % 3 - 1
+        game.lookTime = 0.7 + (roll(&game) as f64) / 180.0
+    if game.state == State::TITLE:
+        turn(&game, 0.12 * dt)
+        return
+    if game.state == State::DYING:
+        faceKiller(&game, dt)
+        if game.stateTime > 1.8:
+            respawn(&game)
+        return
+    if game.state != State::PLAY or game.paused:
+        return
+    game.time += dt
+    walk(&game, dt)
+    moveDoors(&game, dt)
+    slideWall(&game, dt)
+    flowField(&game)
+    if game.trigger and game.cool <= 0.0:
+        attack(&game)
+    for i in Range::new(0, game.things.size):
+        t Thing = game.things[i]
+        if isEnemy(t.kind):
+            think(&game, i, &t, dt)
+            game.things[i] = t
+        elif t.alive and not isDecor(t.kind):
+            touch(&game, &t)
+            game.things[i] = t

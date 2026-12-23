@@ -1,0 +1,316 @@
+// Drawn on the full window: the status bar, the face, notes and the screens.
+
+fn put(pixels &Array<Color>, x i32, y i32, c Color):
+    if x < 0 or y < 0 or x >= config::WIDTH or y >= config::HEIGHT:
+        return
+    pixels[y * config::WIDTH + x] = c
+
+fn box(pixels &Array<Color>, x i32, y i32, w i32, h i32, c Color):
+    for py in Range::new(y, y + h):
+        for px in Range::new(x, x + w):
+            put(&pixels, px, py, c)
+
+// mix c over what is there, `amount` 0..1
+fn shadeBox(pixels &Array<Color>, x i32, y i32, w i32, h i32, c Color, amount f64):
+    if amount <= 0.0:
+        return
+    if amount > 1.0:
+        amount = 1.0
+    for py in Range::new(y, y + h):
+        for px in Range::new(x, x + w):
+            if px < 0 or py < 0 or px >= config::WIDTH or py >= config::HEIGHT:
+                continue
+            at i32 = py * config::WIDTH + px
+            d Color = pixels[at]
+            pixels[at] = Color::create(
+                (d.r as f64 + (c.r as f64 - d.r as f64) * amount) as u8,
+                (d.g as f64 + (c.g as f64 - d.g as f64) * amount) as u8,
+                (d.b as f64 + (c.b as f64 - d.b as f64) * amount) as u8,
+                255 as u8
+            )
+
+// 5x7 letters, `scale` pixels per dot
+fn text(pixels &Array<Color>, words String, x i32, y i32, scale i32, c Color):
+    for i in Range::new(0, words.size):
+        bits i64 = glyph(words[i])
+        for row in Range::new(0, 7):
+            for col in Range::new(0, 5):
+                bit i64 = (34 - (row * 5 + col)) as i64
+                if ((bits >> bit) & 1) == 1:
+                    box(&pixels, x + col * scale, y + row * scale, scale, scale, c)
+        x += 6 * scale
+
+fn textWidth(words String, scale i32) i32:
+    if words.size == 0:
+        return 0
+    return words.size * 6 * scale - scale
+
+fn shadowText(pixels &Array<Color>, words String, x i32, y i32, scale i32, c Color):
+    text(&pixels, words, x + scale, y + scale, scale, rgb(0, 0, 0))
+    text(&pixels, words, x, y, scale, c)
+
+fn centered(pixels &Array<Color>, words String, y i32, scale i32, c Color):
+    shadowText(&pixels, words, (config::WIDTH - textWidth(words, scale)) / 2, y, scale, c)
+
+// ---- the status bar
+
+fn sunken(pixels &Array<Color>, x i32, y i32, w i32, h i32):
+    box(&pixels, x, y, w, h, rgb(6, 18, 58))
+    box(&pixels, x, y, w, 2, rgb(0, 6, 30))
+    box(&pixels, x, y, 2, h, rgb(0, 6, 30))
+    box(&pixels, x, y + h - 2, w, 2, rgb(70, 96, 170))
+    box(&pixels, x + w - 2, y, 2, h, rgb(70, 96, 170))
+
+// a labelled box: the label small on top, the value large below it
+fn field(pixels &Array<Color>, x i32, w i32, label String, value String):
+    top i32 = config::BAR_Y + 6
+    sunken(&pixels, x, top, w, 68)
+    text(&pixels, label, x + (w - textWidth(label, 2)) / 2, top + 6, 2, rgb(150, 170, 220))
+    shadowText(&pixels, value, x + (w - textWidth(value, 4)) / 2, top + 28, 4, rgb(240, 240, 240))
+
+fn faceRows() Array<String>:
+    rows Array<String>
+    rows.push("....hhhhhhhh....")
+    rows.push("...hHHhhhhHHh...")
+    rows.push("..hhhhhhhhhhhh..")
+    rows.push("..hhsssssssshh..")
+    rows.push(".hhsssssssssshh.")
+    rows.push(".hsbbbbssbbbbsh.")
+    rows.push(".SswwwwsswwwwsS.")
+    rows.push(".SssssssssssssS.")
+    rows.push("..ssssssssssss..")
+    rows.push("..SssssnnssssS..")
+    rows.push("..SssssssssssS..")
+    rows.push("..SSsmmmmmmsSS..")
+    rows.push("...SssssssssS...")
+    rows.push("...SSssssssSS...")
+    rows.push("....SSssssSS....")
+    rows.push(".....SSssSS.....")
+    rows.push("...cccccccccc...")
+    rows.push("..cCccccccccCc..")
+    rows.push(".ccCccccccccCcc.")
+    rows.push("cccCccccccccCccc")
+    return rows
+
+fn faceColor(c char, ok &bool) Color:
+    ok = True
+    match c:
+        case 'h': return rgb(78, 52, 28)
+        case 'H': return rgb(122, 84, 46)
+        case 'b': return rgb(66, 44, 24)
+        case 's': return rgb(232, 178, 132)
+        case 'S': return rgb(198, 138, 96)
+        case 'n': return rgb(198, 138, 96)
+        case 'w': return rgb(244, 244, 244)
+        case 'm': return rgb(132, 48, 44)
+        case 't': return rgb(250, 250, 240)
+        case 'c': return rgb(88, 98, 62)
+        case 'C': return rgb(58, 66, 40)
+        case 'r': return rgb(176, 20, 20)
+        case 'e': return rgb(50, 100, 200)
+        case 'k': return rgb(40, 26, 16)
+        default:
+            ok = False
+            return rgb(0, 0, 0)
+
+// mark a cell of the face, if it is skin
+fn mark(rows &Array<String>, x i32, y i32, c char):
+    row String = rows[y]
+    if row[x] == 's' or row[x] == 'S' or row[x] == 'n' or row[x] == 'b' or row[x] == 'h':
+        row[x] = c
+        rows[y] = row
+
+// the face looks around, gets hurt with the health, and grins at a new gun
+fn paintFace(pixels &Array<Color>, game &Game, x i32, y i32, scale i32):
+    rows Array<String> = faceRows()
+    eyes String = rows[6]
+    if game.health <= 0:
+        for i in Range::new(3, 7):
+            eyes[i] = 'k'
+            eyes[i + 6] = 'k'
+    else:
+        look i32 = game.look
+        if game.grin > 0.0:
+            look = 0
+        eyes[4 + look] = 'e'
+        eyes[5 + look] = 'e'
+        eyes[10 + look] = 'e'
+        eyes[11 + look] = 'e'
+    rows[6] = eyes
+    if game.grin > 0.0 and game.health > 0:
+        mouth String = rows[11]
+        for i in Range::new(5, 11):
+            mouth[i] = 't'
+        mouth[4] = 'm'
+        mouth[11] = 'm'
+        rows[11] = mouth
+    if game.health < 75:
+        mark(&rows, 11, 3, 'r')
+        mark(&rows, 12, 4, 'r')
+    if game.health < 50:
+        mark(&rows, 3, 9, 'r')
+        mark(&rows, 3, 10, 'r')
+        mark(&rows, 4, 10, 'r')
+        mark(&rows, 9, 12, 'r')
+    if game.health < 25:
+        mark(&rows, 5, 3, 'r')
+        mark(&rows, 6, 4, 'r')
+        mark(&rows, 12, 9, 'r')
+        mark(&rows, 12, 10, 'r')
+        mark(&rows, 7, 14, 'r')
+        mark(&rows, 8, 14, 'r')
+    for row in Range::new(0, rows.size):
+        line String = rows[row]
+        for col in Range::new(0, line.size):
+            ok bool = False
+            c Color = faceColor(line[col], &ok)
+            if ok:
+                box(&pixels, x + col * scale, y + row * scale, scale, scale, c)
+
+fn paintKey(pixels &Array<Color>, x i32, y i32, has bool):
+    c Color = rgb(30, 44, 90)
+    if has:
+        c = rgb(236, 190, 60)
+    box(&pixels, x, y, 12, 12, c)
+    box(&pixels, x + 4, y + 4, 4, 4, rgb(6, 18, 58))
+    box(&pixels, x + 4, y + 12, 4, 22, c)
+    box(&pixels, x + 8, y + 24, 6, 3, c)
+    box(&pixels, x + 8, y + 30, 6, 3, c)
+
+fn weaponName(weapon i32) String:
+    if weapon == 0:
+        return "KNIFE"
+    if weapon == 1:
+        return "PISTOL"
+    return "MG"
+
+fn statusBar(pixels &Array<Color>, game &Game):
+    box(&pixels, 0, config::BAR_Y, config::WIDTH, config::HEIGHT - config::BAR_Y, rgb(20, 44, 110))
+    box(&pixels, 0, config::BAR_Y, config::WIDTH, 2, rgb(90, 120, 200))
+    field(&pixels, 8, 88, "FLOOR", $"{game.floor}")
+    field(&pixels, 104, 192, "SCORE", $"{game.score}")
+    field(&pixels, 304, 88, "LIVES", $"{game.lives}")
+    sunken(&pixels, 400, config::BAR_Y + 6, 72, 68)
+    paintFace(&pixels, &game, 404, config::BAR_Y + 10, 4)
+    field(&pixels, 480, 152, "HEALTH", $"{game.health}%")
+    field(&pixels, 640, 104, "AMMO", $"{game.ammo}")
+    sunken(&pixels, 752, config::BAR_Y + 6, 44, 68)
+    paintKey(&pixels, 768, config::BAR_Y + 22, game.hasKey)
+    field(&pixels, 804, 148, "WEAPON", weaponName(game.weapon))
+
+// ---- the map, on TAB
+
+fn minimap(pixels &Array<Color>, game &Game):
+    size i32 = 9
+    ox i32 = 16
+    oy i32 = 16
+    shadeBox(&pixels, ox - 6, oy - 6, game.w * size + 12, game.h * size + 12, rgb(8, 10, 14), 0.78)
+    for y in Range::new(0, game.h):
+        for x in Range::new(0, game.w):
+            id i32 = game.grid[y * game.w + x]
+            if id != 0:
+                tone i32 = 70 + id * 12
+                box(&pixels, ox + x * size, oy + y * size, size - 1, size - 1, rgb(tone, tone - 6, tone - 20))
+            if game.doorAt[y * game.w + x] >= 0:
+                box(&pixels, ox + x * size + 2, oy + y * size + 2, size - 5, size - 5, rgb(110, 140, 200))
+    for i in Range::new(0, game.things.size):
+        t Thing = game.things[i]
+        if not standing(&t):
+            continue
+        box(&pixels, ox + (t.x * size as f64) as i32 - 2, oy + (t.y * size as f64) as i32 - 2, 5, 5, rgb(240, 70, 60))
+    px i32 = ox + (game.x * size as f64) as i32
+    py i32 = oy + (game.y * size as f64) as i32
+    for s in Range::new(0, 12):
+        put(&pixels, px + (game.dx * s as f64) as i32, py + (game.dy * s as f64) as i32, rgb(255, 230, 90))
+    box(&pixels, px - 2, py - 2, 5, 5, rgb(255, 230, 90))
+
+// ---- screens
+
+fn percent(part i32, whole i32) i32:
+    if whole <= 0:
+        return 100
+    return (part * 100) / whole
+
+fn clockText(seconds f64) String:
+    s i32 = seconds as i32
+    m i32 = s / 60
+    s = s % 60
+    if s < 10:
+        return $"{m}:0{s}"
+    return $"{m}:{s}"
+
+fn blink(game &Game) bool:
+    return ((game.clock * 2.0) as i32) % 2 == 0
+
+fn titleScreen(pixels &Array<Color>, game &Game):
+    shadeBox(&pixels, 0, 0, config::WIDTH, config::BAR_Y, rgb(10, 4, 4), 0.72)
+    centered(&pixels, "IRON KEEP", 86, 12, rgb(214, 40, 34))
+    centered(&pixels, "BREAK OUT OF THE KEEP, FLOOR BY FLOOR", 196, 3, rgb(236, 220, 190))
+    left i32 = 250
+    y i32 = 256
+    shadowText(&pixels, "W S / ARROWS   WALK AND TURN", left, y, 2, rgb(200, 200, 210))
+    shadowText(&pixels, "A D / ALT      STEP ASIDE", left, y + 24, 2, rgb(200, 200, 210))
+    shadowText(&pixels, "CTRL / F       FIRE", left, y + 48, 2, rgb(200, 200, 210))
+    shadowText(&pixels, "SPACE / E      OPEN, PUSH, PULL", left, y + 72, 2, rgb(200, 200, 210))
+    shadowText(&pixels, "SHIFT          RUN      1 2 3  WEAPONS", left, y + 96, 2, rgb(200, 200, 210))
+    shadowText(&pixels, "TAB            MAP      P  PAUSE", left, y + 120, 2, rgb(200, 200, 210))
+    if blink(&game):
+        centered(&pixels, "PRESS ENTER", 440, 4, rgb(255, 220, 90))
+
+fn tallyScreen(pixels &Array<Color>, game &Game):
+    shadeBox(&pixels, 0, 0, config::WIDTH, config::BAR_Y, rgb(4, 8, 24), 0.82)
+    centered(&pixels, $"FLOOR {game.floor} COMPLETE", 70, 6, rgb(240, 240, 240))
+    // the numbers count up for the first second
+    grow f64 = game.stateTime / 1.2
+    if grow > 1.0:
+        grow = 1.0
+    kills i32 = (percent(game.kills, game.killsTotal) as f64 * grow) as i32
+    secrets i32 = (percent(game.secrets, game.secretsTotal) as f64 * grow) as i32
+    loot i32 = (percent(game.loot, game.lootTotal) as f64 * grow) as i32
+    left i32 = 300
+    shadowText(&pixels, "KILLS", left, 170, 4, rgb(150, 170, 220))
+    shadowText(&pixels, $"{kills}%", left + 240, 170, 4, rgb(255, 255, 255))
+    shadowText(&pixels, "SECRETS", left, 220, 4, rgb(150, 170, 220))
+    shadowText(&pixels, $"{secrets}%", left + 240, 220, 4, rgb(255, 255, 255))
+    shadowText(&pixels, "TREASURE", left, 270, 4, rgb(150, 170, 220))
+    shadowText(&pixels, $"{loot}%", left + 240, 270, 4, rgb(255, 255, 255))
+    shadowText(&pixels, "TIME", left, 320, 4, rgb(150, 170, 220))
+    shadowText(&pixels, clockText(game.time), left + 240, 320, 4, rgb(255, 255, 255))
+    if game.stateTime > 1.2 and blink(&game):
+        centered(&pixels, "PRESS ENTER", 420, 4, rgb(255, 220, 90))
+
+fn endScreen(pixels &Array<Color>, game &Game, title String, tint Color):
+    shadeBox(&pixels, 0, 0, config::WIDTH, config::BAR_Y, tint, 0.7)
+    centered(&pixels, title, 150, 8, rgb(240, 240, 240))
+    centered(&pixels, $"SCORE {game.score}", 260, 4, rgb(255, 220, 90))
+    if game.stateTime > 1.0 and blink(&game):
+        centered(&pixels, "PRESS ENTER", 380, 4, rgb(220, 220, 230))
+
+fn paintHud(pixels &Array<Color>, game &Game):
+    view i32 = config::BAR_Y
+    if game.hurt > 0.0:
+        shadeBox(&pixels, 0, 0, config::WIDTH, view, rgb(200, 10, 10), game.hurt * 0.8)
+    if game.bonus > 0.0:
+        shadeBox(&pixels, 0, 0, config::WIDTH, view, rgb(255, 210, 60), game.bonus)
+    if game.state == State::DYING:
+        shadeBox(&pixels, 0, 0, config::WIDTH, view, rgb(150, 0, 0), game.stateTime / 1.8)
+    statusBar(&pixels, &game)
+    if game.state == State::PLAY and game.showMap:
+        minimap(&pixels, &game)
+    if game.state == State::PLAY and game.noteTime > 0.0:
+        shadowText(&pixels, game.note, 20, 20, 3, rgb(255, 230, 120))
+    if game.state == State::PLAY and game.time < 2.6:
+        centered(&pixels, $"FLOOR {game.floor}", 150, 7, rgb(240, 240, 240))
+        centered(&pixels, floorName(game.floor), 220, 4, rgb(214, 180, 120))
+    if game.state == State::PLAY and game.paused:
+        shadeBox(&pixels, 0, 0, config::WIDTH, view, rgb(0, 0, 0), 0.5)
+        centered(&pixels, "PAUSED", 200, 8, rgb(240, 240, 240))
+        centered(&pixels, "P TO GO ON     ESC TO QUIT", 290, 3, rgb(210, 210, 220))
+    if game.state == State::TITLE:
+        titleScreen(&pixels, &game)
+    if game.state == State::TALLY:
+        tallyScreen(&pixels, &game)
+    if game.state == State::OVER:
+        endScreen(&pixels, &game, "GAME OVER", rgb(40, 0, 0))
+    if game.state == State::WON:
+        endScreen(&pixels, &game, "YOU ESCAPED", rgb(0, 26, 20))

@@ -1,0 +1,234 @@
+use "@/core"
+use "@/cstd"
+use "@/graphics"
+use "@/test"
+
+use "../src/config"
+use "../src/font"
+use "../src/level"
+use "../src/art"
+use "../src/game"
+use "../src/render"
+use "../src/hud"
+
+// every name stays inside a function: a top level `game` would stand in for
+// the `game` parameter of the functions under test
+
+fn stand(keep &Game, x f64, y f64, way i32):
+    keep.x = x
+    keep.y = y
+    face(&keep, way)
+
+fn run(keep &Game, seconds f64):
+    steps i32 = (seconds / 0.02) as i32
+    for i in Range::new(0, steps):
+        update(&keep, 0.02)
+
+fn doorAtCell(keep &Game, x i32, y i32) Door:
+    return keep.doors[doorIndex(&keep, x, y)]
+
+fn findThing(keep &Game, kind Kind, x i32, y i32) i32:
+    for i in Range::new(0, keep.things.size):
+        t Thing = keep.things[i]
+        if t.kind == kind and (t.x as i32) == x and (t.y as i32) == y:
+            return i
+    return -1
+
+fn shotDir() String:
+    match env::get("SHOTS"):
+        case some(path):
+            return path
+        case none():
+            return ""
+
+fn save(path String, data String):
+    match File::new(path):
+        case ok(file):
+            file.write(data)
+            file.close()
+        case fail(e):
+            io::err(e.chars())
+        case pending():
+
+// a frame as a PPM picture, to look at: SHOTS=dir ./check
+fn shot(keep &Game, art &Art, name String):
+    dir String = shotDir()
+    if dir.size == 0:
+        return
+    view Array<Color>
+    view.resize(config::VIEW_W * config::VIEW_H)
+    zbuf Array<f64>
+    zbuf.resize(config::VIEW_W)
+    pixels Array<Color>
+    pixels.resize(config::WIDTH * config::HEIGHT)
+    paintView(&view, &zbuf, &keep, &art)
+    upscale(&pixels, &view)
+    paintHud(&pixels, &keep)
+    data String = $"P6\n{config::WIDTH} {config::HEIGHT}\n255\n"
+    for i in Range::new(0, pixels.size):
+        c Color = pixels[i]
+        data.push(c.r as char)
+        data.push(c.g as char)
+        data.push(c.b as char)
+    save($"{dir}/{name}.ppm", data)
+
+fn checks() i32:
+    art Art
+    paintArt(&art)
+    keep Game
+    keep.seed = 7
+    newGame(&keep)
+
+    test::group("floor 1")
+    test::same("size", $"{keep.w}x{keep.h}", "32x24")
+    test::same("doors", keep.doors.size as i64, 11)
+    test::same("enemies", keep.killsTotal as i64, 9)
+    test::same("treasure", keep.lootTotal as i64, 4)
+    test::same("secrets", keep.secretsTotal as i64, 1)
+    test::check("start in the first cell, facing south", keep.x == 2.5 and keep.y == 2.5 and keep.dy == 1.0)
+    test::check("a cell door lies along x", doorAtCell(&keep, 2, 4).alongX)
+    test::check("the hall door lies along y", not doorAtCell(&keep, 14, 6).alongX)
+    flowField(&keep)
+    test::check("the gold key can be reached", keep.flow[1 * keep.w + 30] >= 0)
+    test::check("the exit can be reached", keep.flow[18 * keep.w + 30] >= 0)
+    shot(&keep, &art, "start")
+
+    test::group("doors")
+    stand(&keep, 2.5, 3.5, 1)
+    operate(&keep)
+    test::check("space opens the door ahead", doorAtCell(&keep, 2, 4).move == 1)
+    run(&keep, 0.3)
+    shot(&keep, &art, "door-opening")
+    run(&keep, 0.4)
+    test::check("it opens all the way", doorAtCell(&keep, 2, 4).open == 1.0)
+    keep.goFwd = True
+    run(&keep, 0.8)
+    keep.goFwd = False
+    test::check("the doorway lets you through", keep.y > 5.0)
+    run(&keep, 5.0)
+    test::check("it closes behind you", doorAtCell(&keep, 2, 4).open == 0.0)
+    stand(&keep, 24.5, 18.5, 0)
+    operate(&keep)
+    test::same("the gold door wants the key", keep.note, "YOU NEED THE GOLD KEY")
+    test::check("and stays shut", doorAtCell(&keep, 25, 18).move == 0)
+    keep.hasKey = True
+    operate(&keep)
+    test::check("the key opens it", doorAtCell(&keep, 25, 18).move == 1)
+    keep.hasKey = False
+
+    test::group("guards")
+    load(&keep, 1)
+    guard i32 = findThing(&keep, Kind::GUARD, 18, 5)
+    test::check("a guard stands in the hall", guard >= 0)
+    stand(&keep, 23.5, 5.5, 2)
+    run(&keep, 0.1)
+    test::check("he sees you and comes", keep.things[guard].pose != Pose::STAND)
+    shot(&keep, &art, "guard")
+    health i32 = keep.health
+    for i in Range::new(0, 300):
+        if keep.health < health:
+            break
+        update(&keep, 0.02)
+    test::check("and shoots", keep.health < health)
+    shot(&keep, &art, "hurt")
+    keep.health = 100
+    t Thing = keep.things[guard]
+    stand(&keep, t.x + 2.0, t.y, 2)
+    clips i32 = keep.things.size
+    for i in Range::new(0, 6):
+        keep.cool = 0.0
+        attack(&keep)
+    test::check("the pistol brings him down", keep.things[guard].pose == Pose::DIE)
+    test::same("a kill counted", keep.kills as i64, 1)
+    test::check("he drops a clip", keep.things.size == clips + 1)
+    run(&keep, 0.6)
+    test::check("and lies dead", keep.things[guard].pose == Pose::DEAD)
+    shot(&keep, &art, "dead")
+    keep.weapon = 1
+    keep.ammo = 0
+    keep.cool = 0.0
+    attack(&keep)
+    test::same("no ammo: the knife", keep.weapon as i64, 0)
+
+    test::group("pickups")
+    load(&keep, 1)
+    keep.ammo = 8
+    stand(&keep, 30.5, 1.5, 0)
+    run(&keep, 0.05)
+    test::check("the gold key is taken", keep.hasKey)
+    keep.health = 50
+    stand(&keep, 15.5, 10.5, 0)
+    run(&keep, 0.05)
+    test::same("food heals 10", keep.health as i64, 60)
+    score i32 = keep.score
+    stand(&keep, 26.5, 6.5, 0)
+    run(&keep, 0.05)
+    test::same("a goblet is 500", (keep.score - score) as i64, 500)
+    keep.health = 100
+    stand(&keep, 2.5, 10.5, 0)
+    run(&keep, 0.05)
+    test::check("a medkit stays when health is full", keep.things[findThing(&keep, Kind::MEDKIT, 2, 10)].alive)
+
+    test::group("secret wall")
+    load(&keep, 1)
+    stand(&keep, 28.5, 6.5, 1)
+    operate(&keep)
+    test::same("found", keep.secrets as i64, 1)
+    run(&keep, 1.2)
+    test::check("it slid away", keep.grid[7 * keep.w + 28] == 0 and keep.grid[8 * keep.w + 28] == 0)
+    test::check("two cells deep", keep.grid[9 * keep.w + 28] == 5)
+    stand(&keep, 28.5, 6.5, 1)
+    shot(&keep, &art, "secret")
+
+    test::group("floors")
+    stand(&keep, 30.5, 18.5, 0)
+    shot(&keep, &art, "exit")
+    operate(&keep)
+    test::check("the switch ends the floor", keep.state == State::TALLY)
+    keep.stateTime = 1.5
+    shot(&keep, &art, "tally")
+    nextFloor(&keep)
+    test::check("floor 2", keep.floor == 2 and keep.state == State::PLAY)
+    test::same("floor 2 size", $"{keep.w}x{keep.h}", "32x25")
+    flowField(&keep)
+    test::check("its gold key can be reached", keep.flow[23 * keep.w + 24] >= 0)
+    keep.time = 3.0
+    stand(&keep, 8.5, 11.5, 0)
+    shot(&keep, &art, "hall")
+    stand(&keep, 30.5, 11.5, 0)
+    operate(&keep)
+    nextFloor(&keep)
+    test::check("the last switch wins the game", keep.state == State::WON)
+
+    test::group("lives")
+    newGame(&keep)
+    keep.health = 5
+    hurtPlayer(&keep, 10, -1)
+    test::check("no health: dying", keep.state == State::DYING)
+    run(&keep, 2.0)
+    test::check("a life lost, the floor starts over", keep.lives == 2 and keep.state == State::PLAY and keep.health == 100)
+    keep.lives = 0
+    hurtPlayer(&keep, 200, -1)
+    run(&keep, 2.0)
+    test::check("no lives left: game over", keep.state == State::OVER)
+    keep.score = 19950
+    addScore(&keep, 100)
+    test::same("an extra life every 20000", keep.lives as i64, 1)
+
+    newGame(&keep)
+    keep.time = 3.0
+    keep.best = 2
+    keep.weapon = 2
+    stand(&keep, 20.5, 8.5, 3)
+    shot(&keep, &art, "machine-gun")
+    keep.weapon = 1
+    keep.shot = 0.2
+    shot(&keep, &art, "pistol-fire")
+    keep.shot = 0.0
+    shot(&keep, &art, "pistol")
+    newGame(&keep)
+    keep.state = State::TITLE
+    shot(&keep, &art, "title")
+    return test::finish()
+
+return checks()

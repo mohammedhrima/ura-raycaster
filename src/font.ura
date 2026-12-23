@@ -1,0 +1,50 @@
+// 5x7 pixel font: bit 34 is the top left, read across then down
+fn glyph(ch char) i64:
+    match ch:
+        case 'A': return 15621670449
+        case 'B': return 32801506878
+        case 'C': return 15620129326
+        case 'D': return 32801080894
+        case 'E': return 33840644639
+        case 'F': return 33840644624
+        case 'G': return 15620359727
+        case 'H': return 18842895921
+        case 'I': return 15170932878
+        case 'J': return 7585466956
+        case 'K': return 18879369809
+        case 'L': return 17734058527
+        case 'M': return 19182306865
+        case 'N': return 18850958897
+        case 'O': return 15621211694
+        case 'P': return 32801505808
+        case 'Q': return 15621215821
+        case 'R': return 32801509969
+        case 'S': return 16660235326
+        case 'T': return 33424543876
+        case 'U': return 18842437166
+        case 'V': return 18842436932
+        case 'W': return 18842572458
+        case 'X': return 18834663985
+        case 'Y': return 18834657412
+        case 'Z': return 33321787935
+        case '0': return 15623448110
+        case '1': return 4701950094
+        case '2': return 15603929375
+        case '3': return 33357366830
+        case '4': return 2359917634
+        case '5': return 33854359086
+        case '6': return 6728664622
+        case '7': return 33321787656
+        case '8': return 15621113390
+        case '9': return 15621129292
+        case ':': return 138416256
+        case '-': return 1015808
+        case '/': return 35791360
+        case '!': return 4433514500
+        case '.': return 396
+        case '?': return 15603929092
+        case '%': return 27718197619
+        case '+': return 139432064
+        case ',': return 12424
+        default:
+            return 0

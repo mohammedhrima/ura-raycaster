@@ -1,0 +1,139 @@
+use "@/core"
+use "@/cstd"
+use "@/graphics"
+use "./src/config"
+use "./src/font"
+use "./src/level"
+use "./src/art"
+use "./src/game"
+use "./src/render"
+use "./src/hud"
+
+// movement keys: held down, they keep acting
+fn hold(game &Game, key Key, down bool):
+    match key:
+        case Key::W:     game.goFwd = down
+        case Key::UP:    game.goFwd = down
+        case Key::S:     game.goBack = down
+        case Key::DOWN:  game.goBack = down
+        case Key::LEFT:  game.turnLeft = down
+        case Key::RIGHT: game.turnRight = down
+        case Key::A:     game.slideLeft = down
+        case Key::D:     game.slideRight = down
+        case Key::ALT:   game.strafe = down
+        case Key::SHIFT: game.running = down
+        case Key::CTRL:  game.trigger = down
+        case Key::F:     game.trigger = down
+        default:
+
+// one action per press: SDL repeats KEY_DOWN while a key is held
+fn press(window &Window, game &Game, key Key):
+    // escape pauses; escape again, while paused, quits
+    if key == Key::ESCAPE:
+        if game.state == State::PLAY and not game.paused:
+            game.paused = True
+            return
+        window.close()
+        return
+    if game.state == State::TITLE:
+        if key == Key::ENTER or key == Key::SPACE:
+            newGame(&game)
+        return
+    if game.state == State::TALLY:
+        if game.stateTime > 1.2 and (key == Key::ENTER or key == Key::SPACE):
+            nextFloor(&game)
+        return
+    if game.state == State::OVER or game.state == State::WON:
+        if game.stateTime > 1.0 and (key == Key::ENTER or key == Key::SPACE):
+            newGame(&game)
+            game.state = State::TITLE
+            game.stateTime = 0.0
+        return
+    if game.state != State::PLAY:
+        return
+    match key:
+        case Key::P:     game.paused = not game.paused
+        case Key::TAB:   game.showMap = not game.showMap
+        case Key::M:     game.showMap = not game.showMap
+        case Key::SPACE: operate(&game)
+        case Key::E:     operate(&game)
+        case Key::NUM_1: chooseWeapon(&game, 0)
+        case Key::NUM_2: chooseWeapon(&game, 1)
+        case Key::NUM_3: chooseWeapon(&game, 2)
+        default:
+
+fn play(window &Window) i32:
+    pixels Array<Color>
+    pixels.resize(config::WIDTH * config::HEIGHT)
+    view Array<Color>
+    view.resize(config::VIEW_W * config::VIEW_H)
+    zbuf Array<f64>
+    zbuf.resize(config::VIEW_W)
+    held Array<bool>
+    held.resize(64)
+    art Art
+    paintArt(&art)
+    game Game
+    game.seed = time::now() % 2147483647
+    newGame(&game)
+    game.state = State::TITLE
+    title State = State::OVER
+
+    event Event
+    frame time::Clock = time::Clock::new()
+    tick time::Clock = time::Clock::new()
+    while window.is_open():
+        frame.reset()
+        while window.poll(&event):
+            code i32 = event.key as i32
+            if event.kind == EventKind::QUIT:
+                window.close()
+            if event.kind == EventKind::KEY_DOWN:
+                if not held[code]:
+                    press(&window, &game, event.key)
+                held[code] = True
+                hold(&game, event.key, True)
+            if event.kind == EventKind::KEY_UP:
+                held[code] = False
+                hold(&game, event.key, False)
+
+        dt f64 = (tick.elapsed() as f64) / 1000.0
+        tick.reset()
+        if dt > 0.05:
+            dt = 0.05
+        update(&game, dt)
+
+        if game.state != title:
+            title = game.state
+            match game.state:
+                case State::TITLE: window.set_title("Iron Keep")
+                case State::PLAY:  window.set_title($"Iron Keep - floor {game.floor}")
+                case State::TALLY: window.set_title("Iron Keep - floor complete")
+                case State::OVER:  window.set_title("Iron Keep - game over")
+                case State::WON:   window.set_title("Iron Keep - you escaped")
+                default:
+
+        paintView(&view, &zbuf, &game, &art)
+        upscale(&pixels, &view)
+        paintHud(&pixels, &game)
+        match window.draw(&pixels):
+            case fail(e):
+                io::err(e.chars())
+                return 1
+            case pending():
+        window.present()
+
+        spent i64 = frame.elapsed()
+        if spent < config::FPS_MS:
+            time::sleep(config::FPS_MS - spent)
+    return 0
+
+match Window::create("Iron Keep", config::WIDTH, config::HEIGHT):
+    case fail(e):
+        io::err(e.chars())
+        return 1
+    case pending():
+        return 1
+    case ok(window):
+        return play(&window)
+return 0
