@@ -2,8 +2,6 @@
 
 ![Iron Keep, played on autopilot](assets/gameplay.gif)
 
-<video src="assets/gameplay.mp4" controls muted width="100%"></video>
-
 The whole of floor 1, from the title screen to the tally: [assets/gameplay.mp4](assets/gameplay.mp4)
 
 A first-person shooter in the classic raycaster style, written in Ura. You
@@ -31,9 +29,9 @@ Three keys are all you need:
 |---|---|
 | arrows (or W S) | walk and turn |
 | SPACE | open a door, pull the switch, push a wall; with nothing in front, fire (hold it for the machine gun) |
-| H | pause and show every key |
+| H | pause and show the keys |
 
-When something in front of you can be used, a hint like `SPACE  OPEN` shows above the status bar. Weapons switch by themselves: the machine gun when you pick it up, and your best gun again when a clip comes after the ammo ran out.
+When a shut door or the exit switch is in front of you, a hint like `SPACE  OPEN` shows above the status bar. Secret walls give no hint. Weapons switch by themselves: the machine gun when you pick it up, and your best gun again when a clip comes after the ammo ran out.
 
 The other keys are optional:
 
@@ -55,7 +53,7 @@ The other keys are optional:
 - Guards and faster officers. They stand until they see you or hear a shot,
   follow you through the halls, open doors, aim, then fire. Shots miss more
   often from far away and while you move.
-- Knife, pistol and a machine gun. A guard who never saw you takes double damage.
+- Knife, pistol and a machine gun. A guard who has not noticed you yet takes double damage.
 - Food, medkits, clips, treasure and extra lives. A new life every 20000 points.
 - The status bar: floor, score, lives, a face that looks around and bleeds
   with your health, health, ammo, the key and the weapon.
@@ -68,8 +66,9 @@ ura tests/_.ura -o check
 ./check
 ```
 
-41 checks on the rules: doors, the gold key, guards waking and shooting,
-kills and drops, pickups, the secret wall, the exit, lives and game over.
+55 checks on the rules: the floor plans, doors, the gold key, guards waking
+and shooting, kills and drops, pickups, the secret wall, the SPACE key and its
+hints, the exit, lives and game over.
 `SHOTS=/some/dir ./check` also saves screenshots as PPM files.
 
 ## Video
@@ -95,3 +94,17 @@ ura tools/film.ura -O2 -o film
 | `src/hud.ura` | the status bar, the face, the map and the screens |
 | `src/art.ura` | every texture and sprite, drawn in code |
 | `src/font.ura` | a 5x7 pixel font |
+
+## Built with
+
+| Tool | Used for |
+|---|---|
+| [Ura](https://github.com/uranest/ura) | the compiler |
+| [core](https://github.com/uranest/core) | Ura standard library: Array, String, Range, io, time, env, File |
+| [test](https://github.com/uranest/test) | checks for the test suite |
+| [graphics](https://github.com/uranest/graphics) | window, color and events over SDL2 |
+| [cstd](https://github.com/uranest/cstd) | C standard library bindings |
+| [SDL2](https://github.com/libsdl-org/SDL) | the window, keys and pixels under graphics |
+| [FFmpeg](https://github.com/FFmpeg/FFmpeg) | turning the film tool's raw frames into an mp4 |
+
+More about Ura: [uranest.github.io/website](https://uranest.github.io/website)

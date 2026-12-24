@@ -22,7 +22,7 @@ fn shadeBox(pixels &Array<Color>, x i32, y i32, w i32, h i32, c Color, amount f6
                 continue
             at i32 = py * config::WIDTH + px
             d Color = pixels[at]
-            pixels[at] = Color::create(
+            pixels[at] = Color::new(
                 (d.r as f64 + (c.r as f64 - d.r as f64) * amount) as u8,
                 (d.g as f64 + (c.g as f64 - d.g as f64) * amount) as u8,
                 (d.b as f64 + (c.b as f64 - d.b as f64) * amount) as u8,

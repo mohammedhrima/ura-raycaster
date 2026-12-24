@@ -19,10 +19,10 @@ fn clampByte(v i32) u8:
     return v as u8
 
 fn rgb(r i32, g i32, b i32) Color:
-    return Color::create(clampByte(r), clampByte(g), clampByte(b), 255 as u8)
+    return Color::new(clampByte(r), clampByte(g), clampByte(b), 255 as u8)
 
 fn clear() Color:
-    return Color::create(0 as u8, 0 as u8, 0 as u8, 0 as u8)
+    return Color::new(0 as u8, 0 as u8, 0 as u8, 0 as u8)
 
 fn shade(c Color, add i32) Color:
     return rgb(c.r as i32 + add, c.g as i32 + add, c.b as i32 + add)

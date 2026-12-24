@@ -42,7 +42,7 @@ fn shotDir() String:
             return ""
 
 fn save(path String, data String):
-    match File::new(path):
+    match File::create(path):
         case ok(file):
             file.write(data)
             file.close()

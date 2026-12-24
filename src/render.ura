@@ -2,7 +2,7 @@
 // by DDA, the sprites far to near against the wall depths, then the gun.
 
 fn dim(c Color, light f64) Color:
-    return Color::create(
+    return Color::new(
         (c.r as f64 * light) as u8,
         (c.g as f64 * light) as u8,
         (c.b as f64 * light) as u8,

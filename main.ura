@@ -140,7 +140,7 @@ fn play(window &Window) i32:
             time::sleep(config::FPS_MS - spent)
     return 0
 
-match Window::create("Iron Keep", config::WIDTH, config::HEIGHT):
+match Window::open("Iron Keep", config::WIDTH, config::HEIGHT):
     case fail(e):
         io::err(e.chars())
         return 1
