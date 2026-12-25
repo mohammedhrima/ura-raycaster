@@ -35,11 +35,7 @@ fn findThing(keep &Game, kind Kind, x i32, y i32) i32:
     return -1
 
 fn shotDir() String:
-    match env::get("SHOTS"):
-        case some(path):
-            return path
-        case none():
-            return ""
+    return env::get("SHOTS") ? ""
 
 fn save(path String, data String):
     match File::create(path):
